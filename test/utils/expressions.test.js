@@ -157,6 +157,13 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $thisOpDoesNotExist: 1 })).toThrow(/unknown operator/);
   });
 
+  test('$add and $multiply evaluate every operand', () => {
+    expect(evaluateExpression({ $add: [1, 2, 3, 4] })).toBe(10);
+    expect(evaluateExpression({ $multiply: [2, 3, 4] })).toBe(24);
+    expect(evaluateExpression({ $add: ['$a', '$b', 5] }, { a: 2, b: 3 })).toBe(10);
+    expect(evaluateExpression({ $multiply: [2, '$factor', 4] }, { factor: 3 })).toBe(24);
+  });
+
   test('$and and $or with array operands', () => {
     expect(evaluateExpression({ $and: [{ $eq: [1, 1] }, { $lt: [1, 2] }] })).toBe(true);
     expect(evaluateExpression({ $or: [{ $eq: [1, 2] }, { $lt: [1, 2] }] })).toBe(true);
