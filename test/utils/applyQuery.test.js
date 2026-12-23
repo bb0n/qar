@@ -279,6 +279,13 @@ describe('applyQuery', () => {
     expect(applyQuery(a, { v: { $nin: ['a'] } })).toEqual([a[1]]);
   });
 
+  test.concurrent('$in, $nin and $all compare embedded objects by deep equality', () => {
+    const a = [{ value: { x: 1, nested: { y: 2 } }, tags: [{ k: 'v' }] }, { value: { x: 2 }, tags: [] }];
+    expect(applyQuery(a, { value: { $in: [{ x: 1, nested: { y: 2 } }] } })).toEqual([a[0]]);
+    expect(applyQuery(a, { value: { $nin: [{ x: 1, nested: { y: 2 } }] } })).toEqual([a[1]]);
+    expect(applyQuery(a, { tags: { $all: [{ k: 'v' }] } })).toEqual([a[0]]);
+  });
+
   test.concurrent('$all with non-array items returns no match', () => {
     const a = [{ tags: ['x', 'y'] }];
     expect(applyQuery(a, { tags: { $all: 'x' } })).toEqual([]);
