@@ -183,7 +183,7 @@ const matches = (el, query) => {
 const applyQuery = (collection = [], query, options = {}) => {
   const dataSet = collection || [];
 
-  if (typeOf(query) !== 'object') return dataSet;
+  if (typeOf(query) !== 'object' || query == null) return [];
 
   assertKnownQueryKeys(query);
 
