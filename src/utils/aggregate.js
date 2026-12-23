@@ -70,13 +70,14 @@ const unwindStage = (docs, spec) => {
 
   for (const doc of docs) {
     const arr = objValueResolve(doc == null ? {} : doc, path);
+    const arrType = typeOf(arr);
 
-    if (arr == null || (typeOf(arr) === 'array' && arr.length === 0)) {
+    if (arrType === 'null' || arrType === 'undefined' || (arrType === 'array' && arr.length === 0)) {
       if (preserveNull) pushCopy(doc, null);
       continue;
     }
 
-    if (typeOf(arr) === 'array') {
+    if (arrType === 'array') {
       for (const el of arr) pushCopy(doc, el);
     } else {
       // MongoDB-style $unwind treats a non-null scalar as a single-element value.
