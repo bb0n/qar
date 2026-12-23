@@ -23,14 +23,14 @@ const operators = Object.freeze({
 
   $in: (value, list) => {
     if (typeOf(list) !== 'array') return false;
-    if (typeOf(value) === 'array') return value.some((v) => list.includes(v));
-    return list.includes(value);
+    if (typeOf(value) === 'array') return value.some((v) => list.some((item) => deepEqual(item, v)));
+    return list.some((item) => deepEqual(item, value));
   },
 
   $nin: (value, list) => {
     if (typeOf(list) !== 'array') return false;
-    if (typeOf(value) === 'array') return !value.some((v) => list.includes(v));
-    return !list.includes(value);
+    if (typeOf(value) === 'array') return !value.some((v) => list.some((item) => deepEqual(item, v)));
+    return !list.some((item) => deepEqual(item, value));
   },
 
   $exists: (value, shouldExist) => (value !== undefined) === shouldExist,
@@ -39,7 +39,7 @@ const operators = Object.freeze({
 
   $all: (value, items) => {
     if (typeOf(value) !== 'array' || typeOf(items) !== 'array') return false;
-    return items.every((item) => value.includes(item));
+    return items.every((item) => value.some((entry) => deepEqual(entry, item)));
   },
 
   $elemMatch: (value, condition) => {
