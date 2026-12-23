@@ -283,7 +283,7 @@ const convertNumeric = (value, target) => {
   }
   if (typeOf(value) === 'string') {
     const text = value.trim();
-    const valid = target === 'int' ? /^[+-]?\\d+$/.test(text) : text !== '';
+    const valid = target === 'int' ? /^[+-]?\d+$/.test(text) : text !== '';
     const number = valid ? Number(text) : NaN;
     if (!Number.isFinite(number)) throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to ${target}`);
     return target === 'int' ? Math.trunc(number) : number;
