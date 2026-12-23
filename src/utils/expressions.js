@@ -276,6 +276,23 @@ const handleConditional = (op, expr, ctx) => {
   return undefined;
 };
 
+const convertNumeric = (value, target) => {
+  if (value == null) return null;
+  if (typeOf(value) === 'boolean') return value ? 1 : 0;
+  if (typeOf(value) === 'number') {
+    if (!Number.isFinite(value)) throw new Error(`[expressions] cannot convert ${value} to ${target}`);
+    return target === 'int' ? Math.trunc(value) : value;
+  }
+  if (typeOf(value) === 'string') {
+    const text = value.trim();
+    const valid = target === 'int' ? /^[+-]?\d+$/.test(text) : text !== '';
+    const number = valid ? Number(text) : NaN;
+    if (!Number.isFinite(number)) throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to ${target}`);
+    return target === 'int' ? Math.trunc(number) : number;
+  }
+  throw new Error(`[expressions] cannot convert value to ${target}`);
+};
+
 const handleTypeConversion = (op, expr, ctx) => {
   if (op === '$toString') {
     const value = evaluateOperand(expr[op], ctx);
@@ -284,12 +301,12 @@ const handleTypeConversion = (op, expr, ctx) => {
 
   if (op === '$toInt') {
     const value = evaluateOperand(expr[op], ctx);
-    return { handled: true, result: Number.parseInt(value, 10) || 0 };
+    return { handled: true, result: convertNumeric(value, 'int') };
   }
 
   if (op === '$toDouble') {
     const value = evaluateOperand(expr[op], ctx);
-    return { handled: true, result: Number.parseFloat(value) || 0.0 };
+    return { handled: true, result: convertNumeric(value, 'double') };
   }
 
   if (op === '$toDate') {
