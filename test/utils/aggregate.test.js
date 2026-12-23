@@ -753,4 +753,18 @@ describe('aggregate extended', () => {
     const res = projectCollection(docs, { addr: { city: 1 } });
     expect(res).toEqual([{ id: 1, addr: { city: 'NY', zip: 10001, country: 'US' } }]);
   });
+  test('$unwind treats non-null scalar values as a single element', () => {
+    const docs = [{ _id: 1, value: 'scalar' }, { _id: 2, value: 7 }, { _id: 3, value: null }, { _id: 4 }];
+    expect(aggregate(docs, [{ $unwind: '$value' }])).toEqual([
+      { _id: 1, value: 'scalar' },
+      { _id: 2, value: 7 },
+    ]);
+    expect(aggregate(docs, [{ $unwind: { path: '$value', preserveNullAndEmptyArrays: true } }])).toEqual([
+      { _id: 1, value: 'scalar' },
+      { _id: 2, value: 7 },
+      { _id: 3, value: null },
+      { _id: 4, value: null },
+    ]);
+  });
+
 });
