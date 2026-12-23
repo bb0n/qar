@@ -246,7 +246,7 @@ const handleConditional = (op, expr, ctx) => {
       const { if: ifExpr, then: thenExpr, else: elseExpr } = args;
       return {
         handled: true,
-        result: evaluateExpression(ifExpr, ctx) ? evaluateExpression(thenExpr, ctx) : evaluateExpression(elseExpr, ctx),
+        result: evaluateOperand(ifExpr, ctx) ? evaluateOperand(thenExpr, ctx) : evaluateOperand(elseExpr, ctx),
       };
     }
 
@@ -266,9 +266,9 @@ const handleConditional = (op, expr, ctx) => {
     if (typeOf(spec) !== 'object') return { handled: true, result: null };
     const branches = spec.branches || [];
     for (const br of branches) {
-      if (evaluateExpression(br.case, ctx)) return { handled: true, result: evaluateExpression(br.then, ctx) };
+      if (evaluateOperand(br.case, ctx)) return { handled: true, result: evaluateOperand(br.then, ctx) };
     }
-    return { handled: true, result: spec.default !== undefined ? evaluateExpression(spec.default, ctx) : null };
+    return { handled: true, result: spec.default !== undefined ? evaluateOperand(spec.default, ctx) : null };
   }
 
   return undefined;
