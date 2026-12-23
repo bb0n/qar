@@ -57,18 +57,20 @@ const handleArithmetic = (op, expr, ctx) => {
   if (!ops.includes(op)) return undefined;
 
   const operands = expr[op];
-  if (typeOf(operands) !== 'array' || operands.length < MIN_OPERAND_COUNT) return { handled: true, result: false };
+  if (typeOf(operands) !== 'array' || operands.length < (op === '$add' || op === '$multiply' ? 1 : MIN_OPERAND_COUNT))
+    return { handled: true, result: false };
 
-  const leftValue = evaluateOperand(operands[0], ctx);
-  const rightValue = evaluateOperand(operands[1], ctx);
+  const values = operands.map((operand) => evaluateOperand(operand, ctx));
+  const leftValue = values[0];
+  const rightValue = values[1];
 
   switch (op) {
     case '$add':
-      return { handled: true, result: leftValue + rightValue };
+      return { handled: true, result: values.reduce((total, value) => total + value, 0) };
     case '$subtract':
       return { handled: true, result: leftValue - rightValue };
     case '$multiply':
-      return { handled: true, result: leftValue * rightValue };
+      return { handled: true, result: values.reduce((total, value) => total * value, 1) };
     case '$divide':
       return { handled: true, result: leftValue / rightValue };
   }
