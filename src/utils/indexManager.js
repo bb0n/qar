@@ -212,7 +212,7 @@ const getRangeCandidates = (node, range) => {
 
 const getNodeDocuments = (node) => node.records.map(({ document }) => document);
 
-const buildIndexTrie = (items, fields) => {
+const buildIndexTrie = (items, fields, normalizeMissing = false) => {
   const root = createTrieNode();
 
   for (let position = 0; position < items.length; position++) {
@@ -221,7 +221,8 @@ const buildIndexTrie = (items, fields) => {
     let node = root;
 
     for (const field of fields) {
-      const value = objValueResolve(document, field);
+      const rawValue = objValueResolve(document, field);
+      const value = normalizeMissing && rawValue === undefined ? null : rawValue;
       const key = canonicalIndexValue(value);
       if (!node.children.has(key)) {
         const child = createTrieNode();
@@ -235,6 +236,21 @@ const buildIndexTrie = (items, fields) => {
 
   finalizeTrie(root);
   return root;
+};
+
+const assertUniqueIndex = (root, fieldCount, indexName) => {
+  const visit = (node, depth) => {
+    if (depth === fieldCount) {
+      if (node.records.length > 1) {
+        throw new Error('[indexManager] duplicate key violates unique index: ' + indexName);
+      }
+      return;
+    }
+
+    for (const child of node.children.values()) visit(child, depth + 1);
+  };
+
+  visit(root, 0);
 };
 
 class IndexManager {
@@ -251,9 +267,16 @@ class IndexManager {
       throw new TypeError('[indexManager] index options must be a plain object');
     }
 
-    const unsupportedOptions = Object.keys(normalizedOptions).filter((key) => key !== 'name');
+    const unsupportedOptions = Object.keys(normalizedOptions).filter(
+      (key) => key !== 'name' && key !== 'unique',
+    );
     if (unsupportedOptions.length > 0) {
       throw new Error('[indexManager] unsupported index option: ' + unsupportedOptions[0]);
+    }
+
+    const unique = normalizedOptions.unique === undefined ? false : normalizedOptions.unique;
+    if (typeOf(unique) !== 'boolean') {
+      throw new TypeError('[indexManager] unique option must be a boolean');
     }
 
     const requestedName = normalizedOptions.name;
@@ -263,6 +286,7 @@ class IndexManager {
 
     const existing = Array.from(this._indexes.values()).find(
       (index) =>
+        index.unique === unique &&
         index.fields.length === fields.length &&
         index.fields.every((field, position) =>
           field === fields[position] && index.directions[position] === directions[position],
@@ -280,17 +304,23 @@ class IndexManager {
       throw new Error('[indexManager] index name already exists: ' + name);
     }
 
-    const root = buildIndexTrie(this._items, fields);
-    this._indexes.set(name, { name, fields, directions, root });
+    const root = buildIndexTrie(this._items, fields, unique);
+    if (unique) assertUniqueIndex(root, fields.length, name);
+
+    this._indexes.set(name, { name, fields, directions, unique, root });
     return name;
   }
 
   getIndexes() {
-    return Array.from(this._indexes.values(), ({ name, fields, directions }) => ({
-      v: 2,
-      key: Object.fromEntries(fields.map((field, position) => [field, directions[position]])),
-      name,
-    }));
+    return Array.from(this._indexes.values(), ({ name, fields, directions, unique }) => {
+      const description = {
+        v: 2,
+        key: Object.fromEntries(fields.map((field, position) => [field, directions[position]])),
+        name,
+      };
+      if (unique) description.unique = true;
+      return description;
+    });
   }
 
   dropIndex(index) {
@@ -300,14 +330,17 @@ class IndexManager {
       name = index;
     } else {
       const { fields, directions } = normalizeKeySpec(index);
-      const existing = Array.from(this._indexes.values()).find(
+      const matches = Array.from(this._indexes.values()).filter(
         (entry) =>
           entry.fields.length === fields.length &&
           entry.fields.every((field, position) =>
             field === fields[position] && entry.directions[position] === directions[position],
           ),
       );
-      name = existing?.name;
+      if (matches.length > 1) {
+        throw new Error('[indexManager] multiple indexes match key specification; drop by name');
+      }
+      name = matches[0]?.name;
     }
 
     if (!name || !this._indexes.has(name)) {
@@ -345,7 +378,7 @@ class IndexManager {
         if (equality.supported) {
           let key;
           try {
-            key = canonicalIndexValue(equality.value);
+            key = canonicalIndexValue(index.unique && equality.value === undefined ? null : equality.value);
           } catch {
             break;
           }

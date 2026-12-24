@@ -187,9 +187,10 @@ describe('IndexManager', () => {
   test('validates options and index names', () => {
     const manager = new IndexManager([]);
     expect(() => manager.createIndex({ a: 1 }, [])).toThrow(/options must be a plain object/);
-    expect(() => manager.createIndex({ a: 1 }, { unique: true })).toThrow(/unsupported index option/);
+    expect(() => manager.createIndex({ a: 1 }, { sparse: true })).toThrow(/unsupported index option/);
     expect(() => manager.createIndex({ a: 1 }, { name: '' })).toThrow(/non-empty string/);
     expect(() => manager.createIndex({ a: 1 }, { name: 12 })).toThrow(/non-empty string/);
+    expect(() => manager.createIndex({ a: 1 }, { unique: 'yes' })).toThrow(/unique option must be a boolean/);
     manager.createIndex({ a: 1 }, { name: 'custom' });
     expect(() => manager.createIndex({ b: 1 }, { name: 'custom' })).toThrow(/name already exists/);
   });
@@ -306,5 +307,67 @@ describe('IndexManager', () => {
       key: { b: -1, a: 1 },
       name: 'b_-1_a_1',
     }]);
+  });
+
+  test('rejects duplicate values when building a unique single-field index', () => {
+    const manager = new IndexManager([
+      { id: 1, email: 'same@example.com' },
+      { id: 2, email: 'same@example.com' },
+    ]);
+
+    expect(() => manager.createIndex({ email: 1 }, { unique: true })).toThrow(/duplicate key violates unique index/);
+    expect(manager.getIndexes()).toEqual([]);
+    expect(manager.createIndex({ email: 1 })).toBe('email_1');
+  });
+
+  test('unique compound indexes validate the complete key tuple', () => {
+    const items = [
+      { tenant: 'a', email: 'shared@example.com' },
+      { tenant: 'b', email: 'shared@example.com' },
+      { tenant: 'a', email: 'other@example.com' },
+    ];
+    const manager = new IndexManager(items);
+
+    expect(manager.createIndex({ tenant: 1, email: 1 }, { unique: true })).toBe('tenant_1_email_1');
+    expect(manager.getIndexes()).toEqual([{
+      v: 2,
+      key: { tenant: 1, email: 1 },
+      name: 'tenant_1_email_1',
+      unique: true,
+    }]);
+
+    const duplicateTuple = new IndexManager([
+      { tenant: 'a', email: 'same@example.com' },
+      { tenant: 'a', email: 'same@example.com' },
+    ]);
+    expect(() => duplicateTuple.createIndex({ tenant: 1, email: 1 }, { unique: true }))
+      .toThrow(/duplicate key violates unique index/);
+  });
+
+  test('unique indexes treat missing and null values as the same key', () => {
+    const duplicate = new IndexManager([
+      { id: 1, email: null },
+      { id: 2 },
+    ]);
+    expect(() => duplicate.createIndex({ email: 1 }, { unique: true }))
+      .toThrow(/duplicate key violates unique index/);
+
+    const missingOnly = new IndexManager([{ id: 1 }]);
+    missingOnly.createIndex({ email: 1 }, { unique: true });
+    expect(missingOnly.getCandidates({ email: undefined })).toEqual([{ id: 1 }]);
+    expect(missingOnly.getCandidates({ email: null })).toEqual([{ id: 1 }]);
+  });
+
+  test('allows basic and unique indexes with the same key pattern but requires name for ambiguous drop', () => {
+    const manager = new IndexManager([{ email: 'a@example.com' }]);
+    manager.createIndex({ email: 1 }, { name: 'email_basic' });
+    manager.createIndex({ email: 1 }, { name: 'email_unique', unique: true });
+
+    expect(manager.getIndexes()).toEqual([
+      { v: 2, key: { email: 1 }, name: 'email_basic' },
+      { v: 2, key: { email: 1 }, name: 'email_unique', unique: true },
+    ]);
+    expect(() => manager.dropIndex({ email: 1 })).toThrow(/multiple indexes match/);
+    expect(manager.dropIndex('email_unique')).toEqual({ nIndexesWas: 2, ok: 1 });
   });
 });

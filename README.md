@@ -129,7 +129,7 @@ Creates a new Qar instance with your array of objects.
 
 #### Index management
 
-`createIndex(keys, options?)` creates a single-field or compound index and returns its name. `getIndexes()` lists index descriptions, `dropIndex(nameOrKey)` removes one index, and `dropIndexes()` removes all indexes. Indexes are selected automatically for supported equality-prefix queries and range predicates on the next indexed field. Compound key order is significant: a query must constrain the leftmost indexed field before later fields can be used.
+`createIndex(keys, options?)` creates a single-field or compound index and returns its name. Supported options are `name` and `unique`. `getIndexes()` lists index descriptions, `dropIndex(nameOrKey)` removes one index, and `dropIndexes()` removes all indexes. Indexes are selected automatically for supported equality-prefix queries and range predicates on the next indexed field. Compound key order is significant: a query must constrain the leftmost indexed field before later fields can be used.
 
 Compound indexes preserve the order of the key specification. For example:
 
@@ -148,6 +148,8 @@ users.find({
 ```
 
 A query on `status` alone cannot use this index because it skips the leftmost `tenantId` field. Index scans only select candidate documents; Qar's matcher rechecks the complete query. Indexes do not currently accelerate sorting. As with other indexes, rebuild or drop an index after externally changing indexed source data.
+
+A unique index validates that no two current documents contain the same complete index key. For a unique index, a missing field and an explicit `null` share the same index key. As Qar reads the caller-owned array directly and does not intercept external mutations, uniqueness is checked only when the index is created; recreate the index after changing the source data. Array values are currently indexed as whole values rather than as multikey entries.
 
 
 ### Methods

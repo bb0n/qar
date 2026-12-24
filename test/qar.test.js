@@ -255,4 +255,23 @@ describe('Qar convenience methods', () => {
       name: 'tenant_1_status_1_age_-1',
     }]);
   });
+
+  test('createIndex validates unique constraints and exposes unique metadata', () => {
+    const q = new Qar([
+      { id: 1, tenant: 'a', email: 'same@example.com' },
+      { id: 2, tenant: 'b', email: 'same@example.com' },
+    ]);
+    expect(q.createIndex({ tenant: 1, email: 1 }, { unique: true })).toBe('tenant_1_email_1');
+    expect(q.getIndexes()).toEqual([{
+      v: 2,
+      key: { tenant: 1, email: 1 },
+      name: 'tenant_1_email_1',
+      unique: true,
+    }]);
+
+    const duplicate = new Qar([{ email: 'same@example.com' }, { email: 'same@example.com' }]);
+    expect(() => duplicate.createIndex({ email: 1 }, { unique: true }))
+      .toThrow(/duplicate key violates unique index/);
+    expect(duplicate.getIndexes()).toEqual([]);
+  });
 });
