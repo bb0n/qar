@@ -223,10 +223,11 @@ export function ComputedCard({ s, set, schema }) {
 
   const patch = (i, p) => set({ computed: s.computed.map((c, j) => (j === i ? { ...c, ...p } : c)) });
   const add = () => {
-    const base = 'calc', used = s.computed.map((c) => c.as);
+    const left = (schema.find((f) => f.type === 'string' && f.path !== '_id') || {}).path || numField;
+    const base = left.split('.').pop(), used = s.computed.map((c) => c.as);
     let as = base, n = 2;
     while (used.includes(as)) as = `${base}${n++}`;
-    set({ computed: [...s.computed, { as, fn: 'multiply', leftMode: 'field', left: numField, rightMode: 'value', right: '2' }] });
+    set({ computed: [...s.computed, { as, fn: 'pickField', leftMode: 'field', left }] });
     setOpen(true);
   };
 
@@ -248,7 +249,12 @@ export function ComputedCard({ s, set, schema }) {
 
   const changeFn = (i, fn) => {
     const p = { fn };
-    if (fn === 'concat' || fn === 'ifNull') {
+    if (fn === 'pickField') {
+      const def = (schema.find((f) => f.type === 'string' && f.path !== '_id') || {}).path || firstStringField(schema);
+      p.leftMode = 'field';
+      p.left = def;
+      if (/^calc\d*$/.test(s.computed[i].as)) p.as = def.split('.').pop();
+    } else if (fn === 'concat' || fn === 'ifNull') {
       p.rightMode = 'value';
       p.right = defaultValueFor(fn);
     } else if (fn === 'multiply' || fn === 'divide') {
@@ -285,13 +291,14 @@ export function ComputedCard({ s, set, schema }) {
         </CardHeader>
         <CardContent>
           <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center justify-between text-left text-xs text-muted-foreground hover:text-foreground">
-            <span>Calculate new values with math or text (multiply, concat…)</span>
+            <span>Calculate values or pick &amp; rename fields (nested paths too)</span>
             <ChevronDown className={`size-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
           </button>
           <CollapsibleContent>
             <div className="flex flex-col gap-2.5">
               {s.computed.map((c, i) => {
                 const single = c.fn === 'toUpper' || c.fn === 'toLower';
+                const pick = c.fn === 'pickField';
                 return (
                   <div key={i} className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-2.5">
                     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_28px] items-center gap-1.5">
@@ -306,8 +313,17 @@ export function ComputedCard({ s, set, schema }) {
                       </Button>
                     </div>
                     <div className="flex flex-col gap-1.5">
-                      {operand(c, i, 'left', single ? 'Input' : 'Left')}
-                      {!single && operand(c, i, 'right', 'Right')}
+                      {pick ? (
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="w-11 shrink-0 text-xs font-medium text-muted-foreground">Source</span>
+                          <FieldSelect className="flex-1" value={c.left} onChange={(v) => patch(i, { left: v, ...(/^calc\d*$/.test(c.as) || c.as === c.left.split('.').pop() ? { as: v.split('.').pop() } : {}) })} options={fieldOptions(schema, c.left)} />
+                        </div>
+                      ) : (
+                        <>
+                          {operand(c, i, 'left', single ? 'Input' : 'Left')}
+                          {!single && operand(c, i, 'right', 'Right')}
+                        </>
+                      )}
                     </div>
                   </div>
                 );

@@ -62,6 +62,7 @@ export function buildQuery(conditions, logic, schema) {
 }
 
 function computedExpr(c, schema) {
+  if (c.fn === 'pickField') return '$' + c.left;
   const operand = (side) => (c[side + 'Mode'] === 'field' ? '$' + c[side] : typed(c[side], '', schema));
   const left = operand('left');
   if (c.fn === 'toUpper') return { $toUpper: left };

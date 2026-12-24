@@ -90,6 +90,7 @@ export const ACCS = [
 ];
 
 export const CALCS = [
+  ['pickField', 'Pick field (rename)'],
   ['multiply', 'Multiply (A × B)'], ['divide', 'Divide (A ÷ B)'], ['concat', 'Join texts'],
   ['toUpper', 'Uppercase'], ['toLower', 'Lowercase'], ['ifNull', 'Replace empty value'],
 ];

@@ -106,7 +106,25 @@ export default function CollectionsPanel({ collections, setCollections, primaryI
                   <label className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
                     <FolderOpen className="size-3.5 shrink-0" />
                     Load JSON file…
-                    <input type="file" accept=".json,application/json" className="hidden" onChange={(e) => e.target.files[0] && readJsonFile(e.target.files[0], (txt) => patch(i, { text: txt }))} />
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        readJsonFile(file, async (txt) => {
+                          try {
+                            const { formatJson } = await import('../lib/prettier.js');
+                            patch(i, { text: (await formatJson(txt)).trimEnd() });
+                          } catch (err) {
+                            patch(i, { text: txt });
+                            toast.error(`"${c.name}" JSON error: ${err.message.split('\n')[0]}`);
+                          }
+                        });
+                      }}
+                    />
                   </label>
                   <Button
                     variant="ghost" size="sm" className="h-7 shrink-0 text-xs text-muted-foreground" title="Validate and format with Prettier" aria-label="Format JSON"
