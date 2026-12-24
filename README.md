@@ -725,6 +725,8 @@ collection.find({ 'address.city': 'New York' }).toArray();
 - **Array element matching:** an array field matches an equality condition when the array itself or **any of its elements** equals it — `{ tags: 'b' }` matches `['a', 'b']`, and range operators (`$lt`/`$lte`/`$gt`/`$gte`) match element-wise too, like MongoDB's multikey semantics. `$elemMatch` supports scalar elements (`{ results: { $elemMatch: { $gte: 80, $lt: 85 } } }`), the `$and`/`$or`/`$nor`/`$not` logical operators over elements, and dotted paths.
 - **Expression equality:** `$eq`/`$ne` compare a missing field as `null` and treat `NaN` as equal to itself. Embedded objects compare key-order-insensitively — MongoDB's aggregation `$eq` is key-order-sensitive, but Qar deliberately keeps this consistent with the query matcher above.
 - **BSON type ordering:** comparisons (`$lt`/`$lte`/`$gt`/`$gte`/`$in`), `sort()` and `$group` `$min`/`$max` use MongoDB's canonical type order — `null < numbers < strings < objects < arrays < booleans < dates` — so mixed-type comparisons return the same result as MongoDB, and sorting mixed types is deterministic. `$group` `$min`/`$max` ignore `null` and missing values and return `null` when no other value exists.
+- **BSON type ordering:** comparisons (`$lt`/`$lte`/`$gt`/`$gte`/`$in`), `sort()` and `$group` `$min`/`$max` use MongoDB's canonical type order — `null < numbers < strings < objects < arrays < booleans < dates` — so mixed-type comparisons return the same result as MongoDB, and sorting mixed types is deterministic. Sorting an array field compares its smallest element on ascending sorts and its largest element on descending sorts; an empty array sorts before `null`/missing values, like MongoDB.
+- **Projection modes:** projections are either all-inclusion (`1`/`true`/`$elemMatch`/`field.$`) or all-exclusion (`0`/`false`/`$slice`); mixing the two throws, except `_id`, which may be excluded from an inclusion projection like MongoDB. Any other value throws instead of silently degrading. `$slice` is an exclusion projection: other fields pass through untouched. Nested object specs (`{ field: { nested: 1 } }`) behave exactly like their dotted form (`{ 'field.nested': 1 }`).
 - **Expression date arithmetic:** `$add`/`$subtract` support `date ± number` → date and `date − date` → milliseconds, like MongoDB.
 - **Grouping and join keys:** `$group` `_id` values and `$lookup` field values are matched by type and structure, not by string coercion. `1` and `"1"` stay separate, embedded objects ignore key order and arrays compare element by element. A missing group key groups together with `null`, like MongoDB. Only plain data is supported as a key: `RegExp`, `Map`, `Set`, `BigInt`, functions and symbols throw an error.
 - **Group accumulators:** `$group` requires `_id` and known accumulators (`$sum`, `$avg`, `$min`, `$max`, `$push`, `$first`, `$last`, `$addToSet`, `$count`) and throws on anything else, so typo'd accumulators fail fast. `$push` and `$addToSet` skip missing values; `$addToSet` dedupes by deep equality keeping first-seen order; `$first`/`$last`/`$min`/`$max` return `null` for missing results. `$unwind` output omits the field for missing paths and empty arrays under `preserveNullAndEmptyArrays` (only real `null` values keep the field as `null`), and `includeArrayIndex` names a field holding the element index.
@@ -743,6 +745,9 @@ Qar fails fast: shapes that MongoDB rejects throw an error instead of silently r
 | Unknown or malformed `$group` accumulator / missing `_id`                       | Throws, like MongoDB              |
 | Mixing inclusion and exclusion in a `$project` (except `_id`)                   | Throws, like MongoDB              |
 | Unsupported `$project` value (e.g. `{ field: 'x' }`)                            | Throws, like MongoDB              |
+| Mixing inclusion and exclusion projection fields (except `_id`)                | Throws, like MongoDB              |
+| Unsupported projection value (e.g. `{ field: 'foo' }`)                         | Throws, like MongoDB              |
+| Invalid `$slice` projection spec (wrong length, non-numeric, non-positive limit) | Throws, like MongoDB            |
 | Invalid `$expr` operand shape (e.g. non-array `$eq` value)                     | Throws, like MongoDB              |
 | Non-numeric operand in `$add` / `$subtract` / `$multiply` / `$divide` / `$mod` | Throws, like MongoDB              |
 | `$divide` or `$mod` by zero                                                    | Throws                            |
@@ -778,7 +783,7 @@ users.find({}, { password: 0, secretKey: 0 });
 
 ### Array Slicing with $slice
 
-Limit array elements returned:
+Limit array elements returned. `$slice` is an exclusion projection: every other field passes through untouched, and `_id` may still be excluded alongside it.
 
 ```javascript
 // Get only first 3 comments
@@ -796,6 +801,28 @@ posts.find(
     tags: { $slice: 5 },
   },
 );
+
+// [skip, limit] form: skip the first 2, then take up to 3
+posts.find({}, { comments: { $slice: [2, 3] } });
+
+// Invalid specs (wrong lengths, non-numeric values, non-positive limits) throw
+```
+
+### Nested and Dotted Paths
+
+Nested object specs and dotted paths are interchangeable, and array fields are traversed element-wise like MongoDB:
+
+```javascript
+// Both of these project only 'instock.qty' from every array element
+inventory.find({}, { 'instock.qty': 1 });
+inventory.find({}, { instock: { qty: 1 } });
+// => [{ instock: [{ qty: 35 }, { qty: 15 }] }, ...]
+
+// Exclusion removes the subfield from every array element
+inventory.find({}, { 'instock.warehouse': 0 });
+
+// A numeric segment addresses an array element directly
+inventory.find({}, { 'instock.0.qty': 1 });
 ```
 
 ### Positional Operator ($)
