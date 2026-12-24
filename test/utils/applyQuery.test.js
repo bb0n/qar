@@ -337,6 +337,21 @@ describe('applyQuery', () => {
   });
 
 
+
+  test.concurrent('does not use an index when $expr must be evaluated', () => {
+    const docs = [{ category: 'books' }];
+    const indexManager = new IndexManager(docs);
+    indexManager.createIndex({ category: 1 });
+
+    expect(() =>
+      applyQuery(
+        docs,
+        { category: 'missing', $expr: { $unknownExpression: 1 } },
+        { indexManager },
+      ),
+    ).toThrow(/unknown/);
+  });
+
   test.concurrent('validates nested operators before an empty index result can short-circuit matching', () => {
     const docs = [{ category: 'books', comments: [{ likes: 5 }] }];
     const indexManager = new IndexManager(docs);

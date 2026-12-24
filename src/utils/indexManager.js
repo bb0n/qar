@@ -73,6 +73,17 @@ const normalizeKeySpec = (keys) => {
   return { field, direction };
 };
 
+const containsExpression = (query) => {
+  if (typeOf(query) !== 'object' || query === null) return false;
+  if (Object.prototype.hasOwnProperty.call(query, '$expr')) return true;
+
+  for (const key of ['$and', '$or', '$nor']) {
+    if (typeOf(query[key]) === 'array' && query[key].some(containsExpression)) return true;
+  }
+
+  return typeOf(query.$not) === 'object' && query.$not !== null && containsExpression(query.$not);
+};
+
 const getEqualityValue = (condition) => {
   if (typeOf(condition) !== 'object' || condition === null) {
     return { supported: true, value: condition };
@@ -181,6 +192,7 @@ class IndexManager {
 
   getCandidates(query) {
     if (typeOf(query) !== 'object' || query === null) return null;
+    if (containsExpression(query)) return null;
 
     let bestCandidates = null;
 
