@@ -15,7 +15,12 @@ class QueryCursor {
   }
 
   sort(spec = {}) {
-    this._sortSpec = spec && typeOf(spec) === 'object' ? spec : null;
+    // An invalid sort spec must fail loudly: a silently dropped sort returns
+    // unsorted results while the caller explicitly requested an order.
+    if (typeOf(spec) !== 'object') {
+      throw new TypeError('Invalid sort spec: expected an object of field/direction pairs');
+    }
+    this._sortSpec = spec;
     return this;
   }
 
@@ -31,7 +36,8 @@ class QueryCursor {
 
   limit(n = 0) {
     const val = Number(n);
-    this._limit = Number.isFinite(val) && val > 0 ? Math.floor(val) : null;
+    // A negative limit returns up to |n| documents, like MongoDB.
+    this._limit = Number.isFinite(val) && val !== 0 ? Math.floor(Math.abs(val)) : null;
     return this;
   }
 

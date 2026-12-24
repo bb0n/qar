@@ -71,6 +71,15 @@ describe('QueryCursor - additional branch tests', () => {
     expect(res).toEqual([{ id: 1 }, { id: 2 }]);
   });
 
+  test('negative limit returns up to |n| documents like MongoDB', () => {
+    const items = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }];
+    // Previously limit(-5) disabled the limit entirely and returned everything.
+    expect(QueryCursor.from(items, {}, null).limit(-5).toArray().length).toBe(5);
+    expect(QueryCursor.from(items, {}, null).limit(-2).toArray().map((r) => r.id)).toEqual([1, 2]);
+    // Non-finite values still disable the limit.
+    expect(QueryCursor.from(items, {}, null).limit(Infinity).toArray().length).toBe(5);
+  });
+
   test('sort direction -1 and default path', () => {
     const items = [
       { id: 1, v: 1 },
@@ -112,14 +121,18 @@ describe('QueryCursor - additional branch tests', () => {
     expect(res.map((r) => r.id)).toEqual([1, 2]);
   });
 
-  test('sort with null spec clears sort and works', () => {
+  test('sort with an invalid spec throws like mongosh', () => {
     const items = [
       { id: 1, name: null },
       { id: 2, name: 'A' },
     ];
-    const res = QueryCursor.from(items, {}, null).sort(null).toArray();
-    expect(Array.isArray(res)).toBe(true);
-    expect(res.length).toBe(2);
+    // A silently dropped sort would return arbitrary order; fail loudly instead.
+    expect(() => QueryCursor.from(items, {}, null).sort(null)).toThrow(TypeError);
+    expect(() => QueryCursor.from(items, {}, null).sort('name')).toThrow(TypeError);
+    expect(() => QueryCursor.from(items, {}, null).sort(42)).toThrow(TypeError);
+    expect(() => QueryCursor.from(items, {}, null).sort(['name'])).toThrow(TypeError);
+    // A valid sort still works.
+    expect(QueryCursor.from(items, {}, null).sort({ name: 1 }).toArray().map((r) => r.id)).toEqual([1, 2]);
   });
 
   test('limit(null) remains lazy, chainable and returns all items', () => {

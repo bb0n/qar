@@ -1,7 +1,7 @@
 import { aggregate as runAggregate } from './utils/aggregate.js';
 import { applyQuery } from './utils/applyQuery.js';
 import { IndexManager } from './utils/indexManager.js';
-import { objClone, objValueResolve } from './utils/object.js';
+import { deepEqual, objClone, objValueResolve } from './utils/object.js';
 import { QueryCursor } from './utils/queryCursor.js';
 import { typeOf } from './utils/typeOf.js';
 import { validateDatabaseLike } from './utils/validate.js';
@@ -53,15 +53,24 @@ export default class Qar {
   distinct(field, query = {}) {
     if (!field) return [];
     const filtered = applyQuery(this._items, query, { indexManager: this._indexManager });
-    const distinctItems = new Set();
+    const distinctItems = [];
+    const addValue = (value) => {
+      if (value === undefined) return;
+      if (!distinctItems.some((existing) => deepEqual(existing, value))) distinctItems.push(value);
+    };
     for (const item of filtered) {
       const itemValue =
         typeOf(field) === 'string' && field.startsWith('$')
           ? objValueResolve(item, field.slice(1))
           : objValueResolve(item, field);
-      if (itemValue !== undefined) distinctItems.add(itemValue);
+      // MongoDB's distinct treats each element of an array field as a separate value.
+      if (typeOf(itemValue) === 'array') {
+        for (const element of itemValue) addValue(element);
+      } else {
+        addValue(itemValue);
+      }
     }
-    return Array.from(distinctItems).map((value) => objClone(value));
+    return distinctItems.map((value) => objClone(value));
   }
 
   aggregate(pipeline = []) {

@@ -93,6 +93,47 @@ describe('Qar convenience methods', () => {
     expect(q.toArray()[0].meta.tag).toBe('a');
   });
 
+  test('distinct treats each array element as a separate value like MongoDB', () => {
+    const q = new Qar([
+      { tags: ['a', 'b'] },
+      { tags: ['b', 'c'] },
+      { tags: [] },
+    ]);
+    // The whole array is never emitted; empty arrays contribute nothing.
+    expect(q.distinct('tags')).toEqual(['a', 'b', 'c']);
+  });
+
+  test('distinct dedupes by deep equality like MongoDB', () => {
+    const q = new Qar([
+      { meta: { tag: 'a', score: 1 } },
+      { meta: { score: 1, tag: 'a' } },
+      { meta: { tag: 'a', score: 2 } },
+      { v: 5 },
+      { v: 5 },
+    ]);
+    // Embedded objects ignore key order; scalars stay deduped too.
+    expect(q.distinct('meta')).toEqual([{ tag: 'a', score: 1 }, { tag: 'a', score: 2 }]);
+    expect(q.distinct('v')).toEqual([5]);
+  });
+
+  test('distinct flattens one level and keeps nested arrays as values', () => {
+    const q = new Qar([
+      { v: [[1, 2], 3] },
+      { v: [3, 4] },
+    ]);
+    // MongoDB deconstructs only one level: the nested array itself is a value.
+    expect(q.distinct('v')).toEqual([[1, 2], 3, 4]);
+  });
+
+  test('distinct keeps missing fields out but includes null values', () => {
+    const q = new Qar([
+      { v: null },
+      { v: 1 },
+      { other: 2 },
+    ]);
+    expect(q.distinct('v')).toEqual([null, 1]);
+  });
+
   test('findOne returns object or null', () => {
     const q = new Qar(items);
     expect(q.findOne({ id: 2 })).toEqual(items[1]);
