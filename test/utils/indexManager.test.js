@@ -100,6 +100,12 @@ describe('IndexManager', () => {
     expect(manager.getCandidates({ value: { $gt: new Date('invalid') } })).toEqual([]);
   });
 
+  test('returns an empty range candidate set when the index has no values of that type', () => {
+    const manager = new IndexManager([{ value: '10' }, { value: '20' }]);
+    manager.createIndex({ value: 1 });
+    expect(manager.getCandidates({ value: { $gt: 5 } })).toEqual([]);
+  });
+
   test('combines range candidates with additional query conditions', () => {
     const items = [
       { id: 1, age: 20, active: false },
@@ -124,6 +130,20 @@ describe('IndexManager', () => {
     expect(manager.getCandidates({ other: 2 })).toBeNull();
     expect(manager.getCandidates({ $or: [{ value: 1 }] })).toBeNull();
     expect(manager.getCandidates(null)).toBeNull();
+  });
+
+  test('skips index planning for root and nested expression queries', () => {
+    const manager = new IndexManager([{ value: 1 }]);
+    manager.createIndex({ value: 1 });
+    const expression = { $gt: ['$value', 0] };
+
+    expect(manager.getCandidates({ $expr: expression })).toBeNull();
+    expect(manager.getCandidates({ $and: [{ $expr: expression }] })).toBeNull();
+    expect(manager.getCandidates({ $or: [{ $expr: expression }] })).toBeNull();
+    expect(manager.getCandidates({ $nor: [{ $expr: expression }] })).toBeNull();
+    expect(manager.getCandidates({ $not: { $expr: expression } })).toBeNull();
+    expect(manager.getCandidates({ $not: { value: 1 } })).toBeNull();
+    expect(manager.getCandidates({ $and: [null] })).toBeNull();
   });
 
   test('selects the most selective candidate set among indexed equality fields', () => {
@@ -462,6 +482,7 @@ describe('IndexManager', () => {
     })).toEqual([{ id: 1, active: true, age: 30, email: 'a@example.com' }]);
     expect(manager.getCandidates({ active: true, age: { $gt: 25 }, email: 'a@example.com' })).toBeNull();
     expect(manager.getCandidates({ active: true, email: 'a@example.com' })).toBeNull();
+    expect(manager.getCandidates({ active: false, email: 'a@example.com' })).toBeNull();
   });
 
   test('unique partial indexes validate only documents inside the partial filter', () => {
@@ -523,11 +544,39 @@ describe('IndexManager', () => {
     expect(manager.getCandidates({ tags: { $nin: ['a'] } })).toBeNull();
     expect(manager.getCandidates({ tags: { $all: [] } })).toBeNull();
   });
+
+  test('handles invalid and non-overlapping multikey membership operands', () => {
+    const items = [
+      { id: 1, tags: ['a'] },
+      { id: 2, tags: ['b'] },
+      { id: 3, tags: ['a', 'b'] },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ tags: 1 });
+
+    expect(manager.getCandidates({ tags: { $in: 'a' } })).toEqual([]);
+    expect(manager.getCandidates({ tags: { $all: 'a' } })).toEqual([]);
+    expect(manager.getCandidates({ tags: { $all: ['missing'] } })).toEqual([]);
+    expect(manager.getCandidates({ tags: { $all: ['a', 'b'] } })).toEqual([items[2]]);
+  });
   
   test('falls back when a membership operand cannot be encoded as an index key', () => {
     const manager = new IndexManager([{ tags: ['a', 'b'] }]);
     manager.createIndex({ tags: 1 });
     expect(manager.getCandidates({ tags: { $in: [new Map()] } })).toBeNull();
+  });
+
+  test('uses the equality-prefix candidates when membership lookup must fall back', () => {
+    const items = [
+      { id: 1, tenant: 'a', tags: ['x'] },
+      { id: 2, tenant: 'a', tags: ['y'] },
+      { id: 3, tenant: 'b', tags: ['x'] },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ tenant: 1, tags: 1 });
+
+    expect(manager.getCandidates({ tenant: 'a', tags: { $in: [new Map()] } }))
+      .toEqual([items[0], items[1]]);
   });
 
   test('uses equality-prefix candidates when unique or sparse $in includes undefined', () => {

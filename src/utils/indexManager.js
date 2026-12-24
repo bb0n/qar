@@ -79,7 +79,7 @@ const normalizeKeySpec = (keys) => {
 };
 
 const containsExpression = (query) => {
-  if (typeOf(query) !== 'object' || query === null) return false;
+  if (typeOf(query) !== 'object') return false;
   if (Object.prototype.hasOwnProperty.call(query, '$expr')) return true;
 
   for (const key of ['$and', '$or', '$nor']) {
@@ -152,8 +152,6 @@ const queryImpliesPartialFilter = (query, filter) => {
 };
 
 const getRangeQuery = (condition) => {
-  if (typeOf(condition) !== 'object' || condition === null) return null;
-
   const bounds = rangeOperators
     .filter((operator) => Object.prototype.hasOwnProperty.call(condition, operator))
     .map((operator) => ({ operator, value: condition[operator] }));
@@ -297,7 +295,6 @@ const getMembershipCandidates = (node, values, operator) => {
   }
 
   if (operator === '$in') return collectNodeDocuments(childNodes);
-  if (childNodes.length === 0) return null;
 
   const intersection = new Map(childNodes[0].records.map((record) => [record.position, record]));
   for (const child of childNodes.slice(1)) {
@@ -312,7 +309,6 @@ const getMembershipCandidates = (node, values, operator) => {
 };
 
 const getMembershipCondition = (condition) => {
-  if (typeOf(condition) !== 'object' || condition === null) return null;
   if (Object.prototype.hasOwnProperty.call(condition, '$in')) {
     return { operator: '$in', values: condition.$in };
   }
@@ -514,7 +510,7 @@ class IndexManager {
           if (equality.value === undefined && (index.unique || index.sparse)) break;
           let key;
           try {
-            key = canonicalIndexValue(index.unique && equality.value === undefined ? null : equality.value);
+            key = canonicalIndexValue(equality.value);
           } catch {
             break;
           }
