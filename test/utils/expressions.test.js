@@ -257,4 +257,14 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $eq: [['a', 'c'], '$tags'] }, doc)).toBe(false);
     expect(evaluateExpression({ $ne: [['a', 'c'], '$tags'] }, doc)).toBe(true);
   });
+
+  test('$toInt and $toDouble reject unsupported object values', () => {
+    expect(() => evaluateExpression({ $toInt: { value: 12 } })).toThrow(
+      '[expressions] cannot convert value to int',
+    );
+    expect(() => evaluateExpression({ $toDouble: { value: 12 } })).toThrow(
+      '[expressions] cannot convert value to double',
+    );
+  });
+
 });
