@@ -165,6 +165,8 @@ describe('applyQuery', () => {
     expect(applyQuery(docs, { name: { $regex: 'a'.repeat(257) } })).toEqual([]);
     expect(applyQuery(docs, { name: { $regex: ')' } })).toEqual([]);
     expect(applyQuery(docs, { name: { $regex: '((a+)(b+))+' } })).toEqual([]);
+    expect(applyQuery([{ name: 'a' }], { name: { $regex: '((a))' } })).toEqual([{ name: 'a' }]);
+    expect(applyQuery([{ name: 'aaa' }], { name: { $regex: '((a)+)' } })).toEqual([{ name: 'aaa' }]);
   });
 
   test.concurrent('uses collection scan when query options or index manager are absent', () => {
