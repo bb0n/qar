@@ -57,7 +57,7 @@ const handleArithmetic = (op, expr, ctx) => {
   if (!ops.includes(op)) return undefined;
 
   const operands = expr[op];
-  if (typeOf(operands) !== 'array' || operands.length < (op === '$add' || op === '$multiply' ? 1 : MIN_OPERAND_COUNT))
+  if (typeOf(operands) !== 'array' || operands.length < MIN_OPERAND_COUNT)
     return { handled: true, result: false };
 
   const values = operands.map((operand) => evaluateOperand(operand, ctx));
