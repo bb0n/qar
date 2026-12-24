@@ -62,7 +62,7 @@
   "scripts": {
     "watch": "node build.js --watch",
     "test": "jest --verbose",
-    "build": "jest --verbose && node build.js && node test/cjs-entry.test.cjs",
+    "build": "jest --verbose && node build.js && node scripts/cjs-entry-smoke.cjs",
     "coverage": "jest --collect-coverage",
     "coverage:open": "(start ./coverage/lcov-report/index.html || open ./coverage/lcov-report/index.html || xdg-open ./coverage/lcov-report/index.html)"
   },
