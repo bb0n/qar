@@ -15,6 +15,12 @@ export type PartialFilterExpression = Record<string, any> & { [operator: `${stri
 export type IndexOptions =
   | { name?: string; unique?: boolean; sparse?: boolean; partialFilterExpression?: never }
   | { name?: string; unique?: boolean; sparse?: false; partialFilterExpression: PartialFilterExpression };
+type ValidatedIndexOptions<O extends IndexOptions> =
+  O extends { partialFilterExpression: infer Filter }
+    ? keyof Filter extends never
+      ? never
+      : O
+    : O;
 export type IndexDescription = { v: 2; key: IndexSpecification; name: string; unique?: boolean; sparse?: boolean; partialFilterExpression?: PartialFilterExpression };
 export type DropIndexResult = { nIndexesWas: number; ok: 1 };
 
@@ -410,9 +416,12 @@ declare class Qar<T = any> {
    * @param options - Supported options: name, unique, sparse, and partialFilterExpression. Sparse and partial cannot be combined.
    * @returns The index name.
    */
-  createIndex<K extends IndexSpecification>(
+  createIndex<
+    K extends IndexSpecification,
+    O extends IndexOptions = IndexOptions,
+  >(
     keys: keyof K extends never ? never : K,
-    options?: IndexOptions,
+    options?: O & ValidatedIndexOptions<O>,
   ): string;
 
   /** Returns MongoDB-shaped descriptions of the indexes owned by this Qar instance. */
