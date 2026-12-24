@@ -54,21 +54,18 @@ const deleteByPath = (obj, path) => {
 const setByPath = (obj, path, value, strict = false) => {
   const parts = path.split('.');
   const last = parts.pop();
-  if (!isSafeKey(last)) return;
+  if (last === '__proto__' || (strict && !isSafeKey(last))) return;
   let cur = obj;
 
   for (const part of parts) {
-    if (!isSafeKey(part)) {
-      if (strict) return;
-      cur = obj;
-      break;
-    }
+    if (part === '__proto__' || (strict && !isSafeKey(part))) return;
     if (cur == null) return;
     if (cur[part] == null || typeOf(cur[part]) !== 'object') cur[part] = {};
     cur = cur[part];
   }
 
-  if (cur != null) cur[last] = value;
+  if (cur == null) return;
+  cur[last] = value;
 };
 
 const sortDocuments = (docs, spec) => {

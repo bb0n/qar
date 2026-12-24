@@ -203,10 +203,10 @@ describe('projection utility', () => {
     expect(res).toEqual({});
   });
 
-  test('setByPath rejects unsafe intermediate keys', () => {
+  test('setByPath writes legal constructor/prototype data keys instead of dropping them', () => {
     const item = { constructor: { x: 1 } };
     const res = projectItem(item, { 'constructor.x': 1 });
     expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'x')).toBe(false);
-    expect(res).toEqual({ x: 1 });
+    expect(res).toEqual({ constructor: { x: 1 } });
   });
 });

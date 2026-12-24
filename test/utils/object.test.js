@@ -14,6 +14,39 @@ import {
 describe('object helpers', () => {
   test('setByPath tolerates null root without throwing', () => {
     expect(() => setByPath(null, 'a.b', 1)).not.toThrow();
+    expect(() => setByPath(null, 'a', 1)).not.toThrow();
+    expect(setByPath(null, 'a', 1)).toBeUndefined();
+  });
+
+  test('setByPath writes legal constructor/prototype keys as own data properties', () => {
+    const obj = {};
+    setByPath(obj, 'constructor', 1);
+    setByPath(obj, 'prototype', true);
+    expect(obj.constructor).toBe(1);
+    expect(obj.prototype).toBe(true);
+  });
+
+  test('setByPath nests through legal constructor/prototype segments without root fallback', () => {
+    const obj = {};
+    setByPath(obj, 'x.constructor.y', 5);
+    expect(obj).toEqual({ x: { constructor: { y: 5 } } });
+    expect(Object.prototype.hasOwnProperty.call(obj, 'y')).toBe(false);
+  });
+
+  test('setByPath aborts the whole write when the path contains __proto__', () => {
+    const obj = { x: {} };
+    setByPath(obj, 'x.__proto__.y', 1);
+    setByPath(obj, 'x.__proto__', 1);
+    setByPath(obj, '__proto__.y', 1);
+    expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'y')).toBe(false);
+    expect(obj).toEqual({ x: {} });
+  });
+
+  test('setByPath strict mode keeps rejecting constructor/prototype segments', () => {
+    const obj = { a: { constructor: { b: 1 } } };
+    setByPath(obj, 'a.constructor.b', 2, true);
+    expect(obj).toEqual({ a: { constructor: { b: 1 } } });
+    expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'b')).toBe(false);
   });
 
   test('setByPath ignores unsafe last key without writing', () => {
