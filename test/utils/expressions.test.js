@@ -157,6 +157,13 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $thisOpDoesNotExist: 1 })).toThrow(/unknown operator/);
   });
 
+  test('$add and $multiply evaluate every operand', () => {
+    expect(evaluateExpression({ $add: [1, 2, 3, 4] })).toBe(10);
+    expect(evaluateExpression({ $multiply: [2, 3, 4] })).toBe(24);
+    expect(evaluateExpression({ $add: ['$a', '$b', 5] }, { a: 2, b: 3 })).toBe(10);
+    expect(evaluateExpression({ $multiply: [2, '$factor', 4] }, { factor: 3 })).toBe(24);
+  });
+
   test('$and and $or with array operands', () => {
     expect(evaluateExpression({ $and: [{ $eq: [1, 1] }, { $lt: [1, 2] }] })).toBe(true);
     expect(evaluateExpression({ $or: [{ $eq: [1, 2] }, { $lt: [1, 2] }] })).toBe(true);
@@ -204,9 +211,15 @@ describe('expressions extensions', () => {
     // switch with no branches/default -> null
     expect(evaluateExpression({ $switch: { branches: [] } })).toBeNull();
 
-    // toInt/toDouble invalid -> 0 / 0.0
-    expect(evaluateExpression({ $toInt: 'abc' })).toBe(0);
-    expect(evaluateExpression({ $toDouble: 'abc' })).toBe(0.0);
+    // Invalid numeric strings must not silently become zero.
+    expect(() => evaluateExpression({ $toInt: 'abc' })).toThrow(/cannot convert/);
+    expect(() => evaluateExpression({ $toDouble: 'abc' })).toThrow(/cannot convert/);
+    expect(() => evaluateExpression({ $toInt: '12abc' })).toThrow(/cannot convert/);
+    expect(() => evaluateExpression({ $toDouble: '12.3abc' })).toThrow(/cannot convert/);
+    expect(evaluateExpression({ $toInt: '12' })).toBe(12);
+    expect(evaluateExpression({ $toDouble: '12.5' })).toBe(12.5);
+    expect(evaluateExpression({ $toInt: 12.9 })).toBe(12);
+    expect(evaluateExpression({ $toDouble: null })).toBeNull();
 
     // substr with non-numeric start/len -> '' (start/len become 0)
     expect(evaluateExpression({ $substr: ['hello', 'x', 'y'] })).toBe('');
