@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Qar from '../src/qar.js';
 
-const markdown = readFileSync(join(process.cwd(), 'USE-CASES.md'), 'utf8');
+// Normalize Windows CRLF checkouts so heading and code-block parsing stays
+// platform-independent (CI checks out LF, local Windows clones may get CRLF).
+const markdown = readFileSync(join(process.cwd(), 'USE-CASES.md'), 'utf8').replace(/\r\n/g, '\n');
 
 const examples = markdown
   .split(/^### /m)
