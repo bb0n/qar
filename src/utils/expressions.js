@@ -316,6 +316,21 @@ const handleMathExtras = (op, expr, ctx) => {
     return { result: Math.log(value) };
   }
 
+  if (op === '$log10') {
+    const value = evaluateOperand(expr[op], ctx);
+    if (value == null) return { result: null };
+    numericOperand('$log10', value);
+    if (value < 0) throw new Error(`[expressions] $log10's argument must be a non-negative number, but is ${value}`);
+    return { result: Math.log10(value) };
+  }
+
+  if (op === '$rand') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object' || Array.isArray(spec) || Object.keys(spec).length > 0)
+      throw new Error(`[expressions] $rand does not accept arguments`);
+    return { result: Math.random() };
+  }
+
   if (op === '$pow') {
     const operands = expr[op];
     if (typeOf(operands) !== 'array' || operands.length !== 2)
@@ -365,6 +380,35 @@ const handleMathExtras = (op, expr, ctx) => {
       return { result: rounded / scale };
     }
     return { result: Math.trunc(x) / scale };
+  }
+
+  return undefined;
+};
+
+const handleBitwise = (op, expr, ctx) => {
+  if (op === '$bitAnd' || op === '$bitOr' || op === '$bitXor') {
+    const values = evaluateOperand(expr[op], ctx);
+    if (!Array.isArray(values)) throw new Error(`[expressions] ${op} requires an array of integers`);
+    if (values.some((v) => v == null)) return { result: null };
+    for (const v of values) {
+      if (typeOf(v) !== 'number' || !Number.isInteger(v))
+        throw new Error(`[expressions] ${op} only supports integer values, not ${typeOf(v)}`);
+    }
+    // Identities: empty $bitAnd → -1, empty $bitOr/$bitXor → 0, as in MongoDB.
+    return {
+      result: values.reduce((acc, v) =>
+        op === '$bitAnd' ? acc & v : op === '$bitOr' ? acc | v : acc ^ v, op === '$bitAnd' ? -1 : 0),
+    };
+  }
+
+  if (op === '$bitNot') {
+    const operands = typeOf(expr[op]) === 'array' ? expr[op] : [expr[op]];
+    if (operands.length !== 1) throw new Error(`[expressions] $bitNot requires exactly 1 operand`);
+    const value = evaluateOperand(operands[0], ctx);
+    if (value == null) return { result: null };
+    if (typeOf(value) !== 'number' || !Number.isInteger(value))
+      throw new Error(`[expressions] $bitNot requires an integer value`);
+    return { result: ~value };
   }
 
   return undefined;
@@ -1297,6 +1341,7 @@ const evaluateExpression = (expr, ctx) => {
     handleLogical,
     handleArithmetic,
     handleMathExtras,
+    handleBitwise,
     handleComparison,
     handleArrayMembership,
     handleSetOperators,

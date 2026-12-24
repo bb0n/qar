@@ -383,7 +383,7 @@ products.find({ $expr: { $lt: ['$price', '$msrp'] } });
 
 #### Arithmetic
 
-`$add`, `$subtract`, `$multiply`, `$divide`, `$mod`, `$abs`, `$floor`, `$ceil`, `$round`, `$trunc`, `$pow`, `$sqrt`, `$exp`, `$ln`, `$log`
+`$add`, `$subtract`, `$multiply`, `$divide`, `$mod`, `$abs`, `$floor`, `$ceil`, `$round`, `$trunc`, `$pow`, `$sqrt`, `$exp`, `$ln`, `$log`, `$log10`
 
 ```javascript
 // Total value greater than 1000
@@ -396,6 +396,30 @@ products.aggregate([{ $project: { price: { $round: ['$price', 2] } } }]);
 
 // Non-positive domain values throw, like MongoDB: $sqrt(-1), $ln(0), $log([0, 2])
 products.find({ $expr: { $gte: [{ $sqrt: '$area' }, 5] } });
+
+// pH value of a concentration sample
+samples.aggregate([{ $project: { pH: { $multiply: [-1, { $log10: '$h3o' }] } } }]);
+```
+
+#### Bitwise
+
+`$bitAnd`, `$bitOr`, `$bitXor`, `$bitNot`, `$rand`
+
+```javascript
+// Compose and test bit flags stored as integers
+features.aggregate([{
+  $project: {
+    read: { $toBool: { $bitAnd: ['$flags', 4] } },
+    write: { $toBool: { $bitAnd: ['$flags', 2] } },
+    all: { $toBool: { $bitAnd: [{ $bitOr: ['$flags', 6] }, 6] } },
+  },
+}]);
+
+// Flip a flag: $bitNot 2 -> -3
+features.aggregate([{ $project: { flipped: { $bitXor: ['$flags', 2] } } }]);
+
+// $rand returns a new random value in [0, 1) for every document
+voters.find({ $expr: { $lt: [0.5, { $rand: {} }] } });
 ```
 
 #### String
@@ -1137,7 +1161,7 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 100  | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 106  | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
 | Bundle size (gzipped) | ✅ ~16KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 

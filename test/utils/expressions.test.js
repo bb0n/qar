@@ -404,6 +404,61 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $ln: 0 })).toThrow(/\$ln's argument must be a positive number, but is 0/);
   });
 
+  test('$log10 returns log base 10 and rejects negative input', () => {
+    expect(evaluateExpression({ $log10: 1 })).toBe(0);
+    expect(evaluateExpression({ $log10: 10 })).toBe(1);
+    expect(evaluateExpression({ $log10: 1000 })).toBe(3);
+    expect(evaluateExpression({ $log10: 0 })).toBe(-Infinity);
+    expect(evaluateExpression({ $log10: NaN })).toBeNaN();
+    expect(evaluateExpression({ $log10: null })).toBeNull();
+    expect(evaluateExpression({ $log10: '$missing' }, {})).toBeNull();
+    expect(() => evaluateExpression({ $log10: -1 })).toThrow(/\$log10's argument must be a non-negative number, but is -1/);
+    expect(() => evaluateExpression({ $log10: 'a' })).toThrow(/\$log10 only supports numeric types/);
+  });
+
+  test('$rand returns a value in [0, 1) and takes no arguments', () => {
+    const value = evaluateExpression({ $rand: {} });
+    expect(value).toBeGreaterThanOrEqual(0);
+    expect(value).toBeLessThan(1);
+    expect(evaluateExpression({ $rand: {} })).not.toBe(value);
+    expect(() => evaluateExpression({ $rand: 5 })).toThrow(/\$rand does not accept arguments/);
+    expect(() => evaluateExpression({ $rand: 'x' })).toThrow(/\$rand does not accept arguments/);
+  });
+
+  test('$bitAnd, $bitOr and $bitXor reduce integer operands', () => {
+    expect(evaluateExpression({ $bitAnd: [2, 3] })).toBe(2);
+    expect(evaluateExpression({ $bitAnd: [3, 5] })).toBe(1);
+    expect(evaluateExpression({ $bitAnd: [0, 127] })).toBe(0);
+    expect(evaluateExpression({ $bitAnd: [] })).toBe(-1);
+    expect(evaluateExpression({ $bitOr: [3, 5] })).toBe(7);
+    expect(evaluateExpression({ $bitOr: [0, 127] })).toBe(127);
+    expect(evaluateExpression({ $bitOr: [] })).toBe(0);
+    expect(evaluateExpression({ $bitXor: [2, 3] })).toBe(1);
+    expect(evaluateExpression({ $bitXor: [3, 5] })).toBe(6);
+    expect(evaluateExpression({ $bitXor: [] })).toBe(0);
+    // A field resolving to an array works as a single operand.
+    expect(evaluateExpression({ $bitAnd: '$a' }, { a: [2, 3] })).toBe(2);
+    expect(evaluateExpression({ $bitAnd: [2, null] })).toBeNull();
+    expect(evaluateExpression({ $bitOr: ['$missing', 5] }, {})).toBeNull();
+    expect(() => evaluateExpression({ $bitAnd: ['a'] })).toThrow(/\$bitAnd only supports integer values, not string/);
+    expect(() => evaluateExpression({ $bitAnd: [2.5] })).toThrow(/\$bitAnd only supports integer values, not number/);
+    expect(() => evaluateExpression({ $bitOr: [1, 'a'] })).toThrow(/\$bitOr only supports integer values, not string/);
+    expect(() => evaluateExpression({ $bitXor: [1.5] })).toThrow(/\$bitXor only supports integer values, not number/);
+    expect(() => evaluateExpression({ $bitAnd: 5 })).toThrow(/\$bitAnd requires an array of integers/);
+    expect(() => evaluateExpression({ $bitAnd: null })).toThrow(/\$bitAnd requires an array of integers/);
+  });
+
+  test('$bitNot negates a single integer', () => {
+    expect(evaluateExpression({ $bitNot: 0 })).toBe(-1);
+    expect(evaluateExpression({ $bitNot: 2 })).toBe(-3);
+    expect(evaluateExpression({ $bitNot: 3 })).toBe(-4);
+    expect(evaluateExpression({ $bitNot: [3] })).toBe(-4);
+    expect(evaluateExpression({ $bitNot: '$x' }, {})).toBeNull();
+    expect(() => evaluateExpression({ $bitNot: 'a' })).toThrow(/\$bitNot requires an integer value/);
+    expect(() => evaluateExpression({ $bitNot: 1.5 })).toThrow(/\$bitNot requires an integer value/);
+    expect(() => evaluateExpression({ $bitNot: [1, 2] })).toThrow(/\$bitNot requires exactly 1 operand/);
+  });
+
   test('$pow follows the MongoDB numeric rules', () => {
     expect(evaluateExpression({ $pow: [5, 0] })).toBe(1);
     expect(evaluateExpression({ $pow: [5, 2] })).toBe(25);
