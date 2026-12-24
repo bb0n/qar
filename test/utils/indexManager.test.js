@@ -15,6 +15,10 @@ describe('IndexManager', () => {
     manager.createIndex({ meta: 1 });
     manager.createIndex({ tags: 1 });
     manager.createIndex({ missing: 1 });
+    const sparse = new Array(2);
+    sparse[1] = 'x';
+    items.push({ id: 5, sparse });
+    manager.createIndex({ sparse: 1 });
 
     expect(manager.getCandidates({ value: 'same' })).toEqual([items[0], items[1]]);
     expect(manager.getCandidates({ 'nested.city': 'Vienna' })).toEqual([items[1]]);
@@ -22,6 +26,7 @@ describe('IndexManager', () => {
     expect(manager.getCandidates({ tags: ['a', 'b'] })).toEqual([items[0], items[1]]);
     expect(manager.getCandidates({ value: null })).toEqual([items[2]]);
     expect(manager.getCandidates({ missing: undefined })).toEqual([items[0], items[1], items[2], items[3]]);
+    expect(manager.getCandidates({ sparse: [undefined, 'x'] })).toEqual([items[4]]);
   });
 
   test('uses $eq lookups and skips non-equality conditions', () => {

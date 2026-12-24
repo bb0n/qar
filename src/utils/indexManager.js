@@ -25,7 +25,8 @@ const canonicalIndexValue = (value, ancestors = new WeakSet()) => {
   if (type === 'array') {
     if (ancestors.has(value)) throw new TypeError('[indexManager] circular index value');
     ancestors.add(value);
-    const parts = value.map((item) => canonicalIndexValue(item, ancestors));
+    const parts = [];
+    for (let i = 0; i < value.length; i++) parts.push(canonicalIndexValue(value[i], ancestors));
     ancestors.delete(value);
     return 'array:[' + parts.join(',') + ']';
   }
