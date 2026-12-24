@@ -534,7 +534,7 @@ products.find({
 
 #### Type Conversion
 
-`$toString`, `$toInt`, `$toDouble`, `$toDate`, `$toBool`, `$toLong`, `$type`
+`$toString`, `$toInt`, `$toDouble`, `$toDecimal`, `$toDate`, `$toBool`, `$toLong`, `$convert`, `$type`
 
 Conversion follows MongoDB's `$convert` semantics: `null` and missing input return `null`, unsupported input throws.
 
@@ -548,6 +548,15 @@ users.find({
 users.find({
   $expr: { $gt: [{ $toDate: '$createdAt' }, { $toDate: '2026-01-01' }] },
 });
+
+// $convert with type name or BSON type number, onNull/onError fallbacks
+orders.aggregate([{
+  $project: {
+    total: { $convert: { input: '$qty', to: 'int', onNull: 0 } },
+    label: { $convert: { input: '$item', to: 2 } },
+  },
+}]);
+```
 
 // $type reports the value's type
 users.find({ $expr: { $eq: [{ $type: '$expiredAt' }, 'date'] } });
@@ -1161,7 +1170,7 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 106  | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 108  | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
 | Bundle size (gzipped) | ✅ ~16KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 

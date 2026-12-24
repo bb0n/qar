@@ -1204,6 +1204,46 @@ const convertNumeric = (value, target) => {
   throw new Error(`[expressions] cannot convert value to ${target}`);
 };
 
+const convertToType = (value, to) => {
+  const kind = typeOf(value);
+  const sameType = { string: 'string', boolean: 'bool', date: 'date' };
+  if (sameType[kind] === to) return value;
+  if (to === 'double' || to === 'decimal') return convertNumeric(value, 'double');
+  if (to === 'int') {
+    const result = convertNumeric(value, 'int');
+    if (result != null && (result < -2147483648 || result > 2147483647))
+      throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to int`);
+    return result;
+  }
+  if (to === 'long') {
+    const result = convertNumeric(value, 'int');
+    if (result != null && !Number.isSafeInteger(result))
+      throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to long`);
+    return result;
+  }
+  if (to === 'string') {
+    if (value instanceof Date) return value.toISOString();
+    if (kind !== 'number' && kind !== 'boolean')
+      throw new Error(`[expressions] $convert does not support conversion to string from: ${kind}`);
+    return String(value);
+  }
+  if (to === 'bool') {
+    if (kind === 'string') {
+      if (value === 'true') return true;
+      if (value === 'false') return false;
+      throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to bool`);
+    }
+    if (kind !== 'number') throw new Error(`[expressions] $convert does not support conversion to bool from: ${kind}`);
+    return value !== 0;
+  }
+  if (to === 'date') {
+    const d = parseDate(value);
+    if (isNaN(d.getTime())) throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to date`);
+    return d;
+  }
+  throw new Error(`[expressions] unsupported conversion to: ${to}`);
+};
+
 const handleTypeConversion = (op, expr, ctx) => {
   if (op === '$toString') {
     const value = evaluateOperand(expr[op], ctx);
@@ -1248,6 +1288,33 @@ const handleTypeConversion = (op, expr, ctx) => {
     if (result != null && !Number.isSafeInteger(result))
       throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to long`);
     return { result };
+  }
+
+  if (op === '$toDecimal') {
+    const value = evaluateOperand(expr[op], ctx);
+    // Qar has no Decimal128 type; decimal resolves to a double, like $toDouble.
+    return { result: convertNumeric(value, 'double') };
+  }
+
+  if (op === '$convert') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object' || spec.input === undefined || spec.to === undefined)
+      throw new Error(`[expressions] $convert requires an input and to field`);
+    const value = evaluateOperand(spec.input, ctx);
+    if (value == null) return { result: spec.onNull !== undefined ? evaluateOperand(spec.onNull, ctx) : null };
+    const typeNumbers = { 1: 'double', 2: 'string', 7: 'objectId', 8: 'bool', 9: 'date', 16: 'int', 18: 'long', 19: 'decimal' };
+    try {
+      let to = evaluateOperand(spec.to, ctx);
+      if (typeOf(to) === 'number') {
+        const name = typeNumbers[to];
+        if (name === undefined) throw new Error(`[expressions] unsupported conversion to: ${to}`);
+        to = name;
+      }
+      return { result: convertToType(value, to) };
+    } catch (error) {
+      if (spec.onError === undefined) throw error;
+      return { result: evaluateOperand(spec.onError, ctx) };
+    }
   }
 
   if (op === '$type') {

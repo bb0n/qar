@@ -274,6 +274,63 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $substr: ['hello', 'x', 'y'] })).toBe('');
   });
 
+  test('$toDecimal converts like $toDouble without a Decimal128 type', () => {
+    expect(evaluateExpression({ $toDecimal: '9.9' })).toBeCloseTo(9.9);
+    expect(evaluateExpression({ $toDecimal: 5 })).toBe(5);
+    expect(evaluateExpression({ $toDecimal: true })).toBe(1);
+    expect(evaluateExpression({ $toDecimal: null })).toBeNull();
+    expect(evaluateExpression({ $toDecimal: '$missing' }, {})).toBeNull();
+    expect(() => evaluateExpression({ $toDecimal: {} })).toThrow(/cannot convert/);
+    expect(() => evaluateExpression({ $toDecimal: NaN })).toThrow(/cannot convert/);
+  });
+
+  test('$convert follows the MongoDB conversion rules', () => {
+    // Docs examples
+    expect(evaluateExpression({ $convert: { input: 5, to: 'string' } })).toBe('5');
+    expect(evaluateExpression({ $convert: { input: '10', to: 'int' } })).toBe(10);
+    // Type identifiers as BSON numbers
+    expect(evaluateExpression({ $convert: { input: '2.5', to: 19 } })).toBeCloseTo(2.5);
+    expect(evaluateExpression({ $convert: { input: '10', to: 16 } })).toBe(10);
+    // Same type is a no-op
+    expect(evaluateExpression({ $convert: { input: 'abc', to: 'string' } })).toBe('abc');
+    expect(evaluateExpression({ $convert: { input: true, to: 'bool' } })).toBe(true);
+    expect(evaluateExpression({ $convert: { input: new Date('2024-01-01'), to: 'date' } }).getTime()).toBe(
+      new Date('2024-01-01').getTime(),
+    );
+    // Numeric targets
+    expect(evaluateExpression({ $convert: { input: 3.9, to: 'int' } })).toBe(3);
+    expect(evaluateExpression({ $convert: { input: 3.9, to: 'long' } })).toBe(3);
+    expect(evaluateExpression({ $convert: { input: '5.5', to: 'double' } })).toBe(5.5);
+    expect(evaluateExpression({ $convert: { input: '2.5', to: 'decimal' } })).toBeCloseTo(2.5);
+    // Boolean targets: only 'true'/'false' strings
+    expect(evaluateExpression({ $convert: { input: 'false', to: 'bool' } })).toBe(false);
+    expect(evaluateExpression({ $convert: { input: 0, to: 'bool' } })).toBe(false);
+    // Date targets
+    expect(evaluateExpression({ $convert: { input: 0, to: 'date' } }).getTime()).toBe(0);
+    // onNull / onError
+    expect(evaluateExpression({ $convert: { input: '$x', to: 'int', onNull: 0 } }, {})).toBe(0);
+    expect(evaluateExpression({ $convert: { input: '$x', to: 'int' } }, {})).toBeNull();
+    expect(evaluateExpression({ $convert: { input: 'abc', to: 'int', onError: -1 } })).toBe(-1);
+    expect(evaluateExpression({ $convert: { input: 5, to: 'objectId', onError: 'no' } })).toBe('no');
+    expect(evaluateExpression({ $convert: { input: 'nope', to: 'date', onError: null } })).toBeNull();
+  });
+
+  test('$convert without onError throws on failures', () => {
+    expect(() => evaluateExpression({ $convert: { input: 'abc', to: 'int' } })).toThrow(/cannot convert/);
+    expect(() => evaluateExpression({ $convert: { input: 2147483648, to: 'int' } })).toThrow(/cannot convert .* to int/);
+    expect(() => evaluateExpression({ $convert: { input: '9007199254740993', to: 'long' } })).toThrow(/cannot convert .* to long/);
+    expect(() => evaluateExpression({ $convert: { input: 'yes', to: 'bool' } })).toThrow(/cannot convert .* to bool/);
+    expect(() => evaluateExpression({ $convert: { input: new Date(), to: 'bool' } })).toThrow(/conversion to bool from: date/);
+    expect(() => evaluateExpression({ $convert: { input: NaN, to: 'double' } })).toThrow(/cannot convert/);
+    expect(() => evaluateExpression({ $convert: { input: [], to: 'string' } })).toThrow(/conversion to string from: array/);
+    expect(() => evaluateExpression({ $convert: { input: 'not-a-date', to: 'date' } })).toThrow(/cannot convert .* to date/);
+    expect(() => evaluateExpression({ $convert: { input: 5, to: 'regex' } })).toThrow(/unsupported conversion to: regex/);
+    expect(() => evaluateExpression({ $convert: { input: 5, to: 5 } })).toThrow(/unsupported conversion to: 5/);
+    expect(() => evaluateExpression({ $convert: { input: 5, to: {} } })).toThrow(/unsupported conversion to/);
+    expect(() => evaluateExpression({ $convert: { input: 5 } })).toThrow(/requires an input and to field/);
+    expect(() => evaluateExpression({ $convert: { to: 'int' } })).toThrow(/requires an input and to field/);
+  });
+
   test('$cond array/object false branches, $ifNull non-null and $switch default branch', () => {
     expect(evaluateExpression({ $cond: [false, 'yes', 'no'] })).toBe('no');
     expect(evaluateExpression({ $cond: { if: { $eq: [1, 2] }, then: 't', else: 'f' } })).toBe('f');
