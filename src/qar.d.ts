@@ -391,7 +391,7 @@ declare class Qar<T = any> {
   constructor(items?: T[]);
 
   /**
-   * Creates a single-field index used to accelerate exact-equality queries.
+   * Creates a single-field index used to accelerate exact-equality and scalar range queries.
    * The caller is responsible for rebuilding or dropping indexes after source data changes.
    * @param keys - A single field path mapped to 1 (ascending) or -1 (descending).
    * @param options - Supported option: custom index name.

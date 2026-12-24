@@ -480,7 +480,7 @@ posts.find(
 
 ## Index Management (Large Datasets)
 
-Qar supports MongoDB-style index management through `createIndex()`, `getIndexes()`, `dropIndex()`, and `dropIndexes()`. Indexes are owned by a `Qar` instance and are used automatically for supported exact-equality queries.
+Qar supports MongoDB-style index management through `createIndex()`, `getIndexes()`, `dropIndex()`, and `dropIndexes()`. Indexes are owned by a `Qar` instance and are used automatically for supported equality and scalar range queries.
 
 ```javascript
 const items = [
