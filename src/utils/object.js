@@ -72,21 +72,38 @@ const sortDocuments = (docs, spec) => {
   });
 };
 
-const objClone = (obj) => {
+const objClone = (obj, seen = new WeakMap()) => {
   if (obj == null) {
     return obj;
   }
 
   if (typeOf(obj) === 'array') {
-    return obj.map((el) => objClone(el));
+    if (seen.has(obj)) return seen.get(obj);
+    const clone = [];
+    seen.set(obj, clone);
+    for (let i = 0; i < obj.length; i++) {
+      clone[i] = objClone(obj[i], seen);
+    }
+    return clone;
   }
 
   if (isPlainObject(obj)) {
+    if (seen.has(obj)) return seen.get(obj);
     const clone = {};
+    seen.set(obj, clone);
     const keys = Object.keys(obj);
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i];
-      clone[key] = objClone(obj[key]);
+      if (key === '__proto__') {
+        Object.defineProperty(clone, key, {
+          value: objClone(obj[key], seen),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      } else {
+        clone[key] = objClone(obj[key], seen);
+      }
     }
     return clone;
   }

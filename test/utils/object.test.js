@@ -97,6 +97,55 @@ describe('object helpers', () => {
     expect(c.x.y).toBe(1);
   });
 
+  test('clones an own __proto__ data key without hijacking the clone prototype', () => {
+    const original = {};
+    Object.defineProperty(original, '__proto__', {
+      value: { marker: 1 },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    original.b = 1;
+
+    const c = objClone(original);
+
+    expect(Object.getPrototypeOf(c)).toBe(Object.prototype);
+    expect(c.b).toBe(1);
+    expect(Object.keys(c)).toEqual(['__proto__', 'b']);
+    expect(c.__proto__).toEqual({ marker: 1 });
+  });
+
+  test('preserves circular object references instead of crashing', () => {
+    const doc = { name: 'root' };
+    doc.self = doc;
+
+    const c = objClone(doc);
+
+    expect(c.name).toBe('root');
+    expect(c.self).toBe(c);
+    expect(c).not.toBe(doc);
+  });
+
+  test('preserves circular array references instead of crashing', () => {
+    const arr = [1];
+    arr.push(arr);
+
+    const c = objClone(arr);
+
+    expect(c[0]).toBe(1);
+    expect(c[1]).toBe(c);
+  });
+
+  test('clones shared references once and keeps them shared in the clone', () => {
+    const shared = { x: 1 };
+    const original = { a: shared, b: shared };
+
+    const c = objClone(original);
+
+    expect(c.a).toBe(c.b);
+    expect(c.a).not.toBe(shared);
+  });
+
   test('rejects __proto__, constructor, prototype', () => {
     expect(isSafeKey('__proto__')).toBe(false);
     expect(isSafeKey('constructor')).toBe(false);
