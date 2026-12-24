@@ -24,7 +24,10 @@ describe('IndexManager', () => {
     expect(manager.getCandidates({ 'nested.city': 'Vienna' })).toEqual([items[1]]);
     expect(manager.getCandidates({ meta: { b: 2, a: 1 } })).toEqual([items[0], items[1]]);
     expect(manager.getCandidates({ tags: ['a', 'b'] })).toEqual([items[0], items[1]]);
-    expect(manager.getCandidates({ value: null })).toEqual([items[2]]);
+    // null equality covers documents with an explicit null and documents
+    // where the field is missing (one MongoDB null equality class)
+    expect(manager.getCandidates({ value: null })).toEqual([items[2], items[3]]);
+    expect(manager.getCandidates({ value: undefined })).toEqual([items[2], items[3]]);
     expect(manager.getCandidates({ missing: undefined })).toEqual([items[0], items[1], items[2], items[3]]);
     expect(manager.getCandidates({ sparse: [undefined, 'x'] })).toEqual([items[4]]);
   });
@@ -375,7 +378,7 @@ describe('IndexManager', () => {
 
     const missingOnly = new IndexManager([{ id: 1 }]);
     missingOnly.createIndex({ email: 1 }, { unique: true });
-    expect(missingOnly.getCandidates({ email: undefined })).toBeNull();
+    expect(missingOnly.getCandidates({ email: undefined })).toEqual([{ id: 1 }]);
     expect(missingOnly.getCandidates({ email: null })).toEqual([{ id: 1 }]);
   });
 
@@ -406,10 +409,14 @@ describe('IndexManager', () => {
       { v: 2, key: { email: 1 }, name: 'email_1', sparse: true },
       { v: 2, key: { 'profile.email': 1 }, name: 'profile.email_1', sparse: true },
     ]);
-    expect(manager.getCandidates({ email: null })).toEqual([items[2]]);
+    // Sparse indexes omit documents where every indexed path is missing, and
+    // missing fields belong to the null equality class, so sparse indexes
+    // cannot serve null-class equality lookups (candidates must stay a
+    // superset of the matcher's matches) and the caller falls back to a scan.
+    expect(manager.getCandidates({ email: null })).toBeNull();
     expect(manager.getCandidates({ email: undefined })).toBeNull();
     expect(manager.getCandidates({ 'profile.email': undefined })).toBeNull();
-    expect(manager.getCandidates({ 'profile.email': null })).toEqual([]);
+    expect(manager.getCandidates({ 'profile.email': null })).toBeNull();
   });
 
   test('sparse compound indexes include a document when at least one indexed path exists', () => {
@@ -424,7 +431,7 @@ describe('IndexManager', () => {
     manager.createIndex({ tenant: 1, status: 1 }, { sparse: true });
     expect(manager.getCandidates({ tenant: 'a' })).toEqual([items[1], items[3]]);
     expect(manager.getCandidates({ status: 'active' })).toBeNull();
-    expect(manager.getCandidates({ tenant: null })).toEqual([items[2], items[4]]);
+    expect(manager.getCandidates({ tenant: null })).toBeNull();
   });
 
   test('unique sparse indexes enforce uniqueness only among indexed documents', () => {
@@ -448,11 +455,63 @@ describe('IndexManager', () => {
       .toThrow(/duplicate key violates unique index/);
   });
 
-  test('unique sparse indexes keep missing and explicit undefined semantics distinct', () => {
+  test('unique sparse indexes refuse null-class equality lookups like sparse ones', () => {
     const manager = new IndexManager([{ id: 1 }, { id: 2, email: undefined }, { id: 3, email: null }]);
     manager.createIndex({ email: 1 }, { unique: true, sparse: true });
     expect(manager.getCandidates({ email: undefined })).toBeNull();
-    expect(manager.getCandidates({ email: null })).toEqual([{ id: 3, email: null }]);
+    expect(manager.getCandidates({ email: null })).toBeNull();
+    expect(manager.getCandidates({ email: 'x@example.com' })).toEqual([]);
+  });
+
+  test('serves null-class equality and membership from both key forms on regular indexes', () => {
+    const items = [{ id: 1, v: null }, { id: 2, v: undefined }, { id: 3 }, { id: 4, v: 1 }];
+    const manager = new IndexManager(items);
+    manager.createIndex({ v: 1 });
+    expect(manager.getCandidates({ v: null })).toEqual([items[0], items[1], items[2]]);
+    expect(manager.getCandidates({ v: undefined })).toEqual([items[0], items[1], items[2]]);
+    expect(manager.getCandidates({ v: { $in: [null, 'x'] } })).toEqual([items[0], items[1], items[2]]);
+  });
+
+  test('deduplicates documents appearing under both null-class array element keys', () => {
+    const items = [{ id: 1, v: [null, undefined] }];
+    const manager = new IndexManager(items);
+    manager.createIndex({ v: 1 });
+    expect(manager.getCandidates({ v: { $in: [null] } })).toEqual([items[0]]);
+    expect(manager.getCandidates({ v: null })).toEqual([items[0]]);
+  });
+
+  test('falls back to prefix documents when a later field is a null-class equality', () => {
+    const items = [
+      { id: 1, tenant: 'a', v: null },
+      { id: 2, tenant: 'a' },
+      { id: 3, tenant: 'b', v: null },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ tenant: 1, v: 1 });
+    expect(manager.getCandidates({ tenant: 'a', v: null })).toEqual([items[0], items[1]]);
+  });
+
+  test('walks a multi-node null-class frontier into later membership and range fields', () => {
+    const items = [
+      { id: 1, tenant: null, v: 5 },
+      { id: 2, tenant: null },
+      { id: 3, tenant: 'b', v: 9 },
+      { id: 4, tenant: null, v: [null, 7] },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ tenant: 1, v: 1 });
+    // The tenant null class spans two key forms; membership walks every
+    // frontier node. The range field is not served on a multikey index, so it
+    // falls back to the null-class prefix documents (a superset the matcher
+    // filters down to the true matches).
+    expect(manager.getCandidates({ tenant: null, v: { $in: [5, 7] } })).toEqual([items[0], items[3]]);
+    expect(manager.getCandidates({ tenant: null, v: { $gt: 0 } })).toEqual([items[0], items[1], items[3]]);
+  });
+
+  test('unique index cannot serve membership with null-class entries without a prefix', () => {
+    const manager = new IndexManager([{ id: 1, v: null }, { id: 2, v: 'x' }]);
+    manager.createIndex({ v: 1 }, { unique: true });
+    expect(manager.getCandidates({ v: { $in: [null] } })).toBeNull();
   });
   test('partial indexes contain only documents matching their filter', () => {
     const items = [

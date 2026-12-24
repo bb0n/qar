@@ -241,7 +241,7 @@ const finalizeTrie = (node) => {
   }
 };
 
-const getRangeCandidates = (node, range) => {
+const getRangeRecords = (node, range) => {
   if (range.impossible) return [];
 
   const entries = node.sortedEntriesByType.get(range.type) || [];
@@ -258,43 +258,143 @@ const getRangeCandidates = (node, range) => {
   const records = [];
   for (const entry of entries.slice(start, end)) records.push(...entry.node.records);
   records.sort((left, right) => left.position - right.position);
-  return records.map(({ document }) => document);
+  return records;
 };
 
-const getNodeDocuments = (node) => node.records.map(({ document }) => document);
+// MongoDB null semantics: a missing field, an explicit undefined and an
+// explicit null are one equality class at match time, so lookups for that
+// class must consult both index keys (documents are stored under whichever
+// key form they actually hold).
+const NULL_CLASS_KEYS = ['null:null', 'undefined:undefined'];
 
-const collectNodeDocuments = (nodes) => {
+const keysForEqualityValue = (value) => {
+  if (value === null || value === undefined) return NULL_CLASS_KEYS;
+  return [canonicalIndexValue(value)];
+};
+
+const collectIndexCandidates = (index, query) => {
+  // Frontier of trie nodes: null-class equality can match documents stored
+  // under two different keys, so the walk continues under every key form.
+  let frontier = [{ node: index.root, prefix: false }];
+
+  for (const field of index.fields) {
+    if (!Object.prototype.hasOwnProperty.call(query, field)) break;
+
+    const condition = query[field];
+    const equality = getEqualityValue(condition);
+
+    if (equality.supported) {
+      const nullClass = equality.value === undefined || equality.value === null;
+      // Sparse and unique-sparse indexes omit missing-field documents, so
+      // like MongoDB they cannot serve null-class equality lookups.
+      if (nullClass && index.sparse) break;
+
+      let keys;
+      try {
+        keys = keysForEqualityValue(equality.value);
+      } catch {
+        break;
+      }
+
+      const next = [];
+      for (const { node } of frontier) {
+        for (const key of keys) {
+          const child = node.children.get(key);
+          if (child) next.push({ node: child, prefix: true });
+        }
+      }
+      if (next.length === 0) return [];
+      frontier = next;
+      continue;
+    }
+
+    const membership = getMembershipCondition(condition);
+    if (membership) {
+      const hasNullClass = typeOf(membership.values) === 'array'
+        && membership.values.some((value) => value === undefined || value === null);
+      if (membership.operator === '$in' && hasNullClass && (index.unique || index.sparse)) {
+        // Prefix documents are a superset of the null-class matches the
+        // matcher accepts; without a prefix the index cannot serve the query.
+        const prefixNodes = frontier.filter(({ prefix }) => prefix).map(({ node }) => node);
+        return prefixNodes.length > 0 ? collectNodeDocuments(prefixNodes) : null;
+      }
+
+      const membershipCandidates = collectMembershipCandidates(frontier, membership);
+      if (membershipCandidates !== null) return membershipCandidates;
+      const prefixNodes = frontier.filter(({ prefix }) => prefix).map(({ node }) => node);
+      if (prefixNodes.length > 0) return collectNodeDocuments(prefixNodes);
+      return null;
+    }
+
+    const range = getRangeQuery(condition);
+    if (range !== null && !index.multikey) {
+      return collectRangeCandidates(frontier, range);
+    }
+    break;
+  }
+
+  const prefixNodes = frontier.filter(({ prefix }) => prefix).map(({ node }) => node);
+  if (prefixNodes.length === 0) return null;
+  return collectNodeDocuments(prefixNodes);
+};
+
+const collectMembershipCandidates = (frontier, membership) => {
+  const records = new Map();
+  for (const { node } of frontier) {
+    const nodeRecords = getMembershipRecords(node, membership.values, membership.operator);
+    if (nodeRecords === null) return null;
+    for (const record of nodeRecords) records.set(record.position, record);
+  }
+  return recordsToDocuments(records);
+};
+
+const collectRangeCandidates = (frontier, range) => {
+  const records = new Map();
+  for (const { node } of frontier) {
+    for (const record of getRangeRecords(node, range)) records.set(record.position, record);
+  }
+  return recordsToDocuments(records);
+};
+
+const mergeRecords = (nodes) => {
   const records = new Map();
   for (const node of nodes) {
     for (const record of node.records) records.set(record.position, record);
   }
-  return Array.from(records.values())
-    .sort((left, right) => left.position - right.position)
-    .map(({ document }) => document);
+  return records;
 };
 
-const getMembershipCandidates = (node, values, operator) => {
+const recordsToDocuments = (records) => Array.from(records.values())
+  .sort((left, right) => left.position - right.position)
+  .map(({ document }) => document);
+
+const collectNodeDocuments = (nodes) => recordsToDocuments(mergeRecords(nodes));
+
+const getMembershipRecords = (node, values, operator) => {
   if (typeOf(values) !== 'array') return [];
   if (operator === '$all' && values.length === 0) return null;
 
   const childNodes = [];
   for (const value of values) {
-    let key;
+    // $in consults both keys of the null equality class (missing-field
+    // documents match a null list entry); $all requires the value as an
+    // array element, which is only stored under the canonical value key.
+    let keys;
     try {
-      key = canonicalIndexValue(value);
+      keys = operator === '$in' ? keysForEqualityValue(value) : [canonicalIndexValue(value)];
     } catch {
       return null;
     }
-    const child = node.children.get(key);
+    const valueNodes = keys.map((key) => node.children.get(key)).filter(Boolean);
     if (operator === '$in') {
-      if (child) childNodes.push(child);
+      childNodes.push(...valueNodes);
     } else {
-      if (!child) return [];
-      childNodes.push(child);
+      if (valueNodes.length === 0) return [];
+      childNodes.push(...valueNodes);
     }
   }
 
-  if (operator === '$in') return collectNodeDocuments(childNodes);
+  if (operator === '$in') return Array.from(mergeRecords(childNodes).values());
 
   const intersection = new Map(childNodes[0].records.map((record) => [record.position, record]));
   for (const child of childNodes.slice(1)) {
@@ -303,9 +403,7 @@ const getMembershipCandidates = (node, values, operator) => {
       if (!positions.has(position)) intersection.delete(position);
     }
   }
-  return Array.from(intersection.values())
-    .sort((left, right) => left.position - right.position)
-    .map(({ document }) => document);
+  return Array.from(intersection.values());
 };
 
 const getMembershipCondition = (condition) => {
@@ -496,59 +594,7 @@ class IndexManager {
     for (const index of this._indexes.values()) {
       if (index.partialFilterExpression && !queryImpliesPartialFilter(query, index.partialFilterExpression)) continue;
 
-      let node = index.root;
-      let usedEqualityPrefix = false;
-      let candidates = null;
-
-      for (const field of index.fields) {
-        if (!Object.prototype.hasOwnProperty.call(query, field)) break;
-
-        const condition = query[field];
-        const equality = getEqualityValue(condition);
-
-        if (equality.supported) {
-          if (equality.value === undefined && (index.unique || index.sparse)) break;
-          let key;
-          try {
-            key = canonicalIndexValue(equality.value);
-          } catch {
-            break;
-          }
-
-          const child = node.children.get(key);
-          if (!child) {
-            candidates = [];
-            break;
-          }
-
-          node = child;
-          usedEqualityPrefix = true;
-          continue;
-        }
-
-        const membership = getMembershipCondition(condition);
-        if (membership) {
-          const hasUndefined = typeOf(membership.values) === 'array' && membership.values.includes(undefined);
-          if (membership.operator === '$in' && hasUndefined && (index.unique || index.sparse)) {
-            if (usedEqualityPrefix) candidates = getNodeDocuments(node);
-          } else {
-            const membershipCandidates = getMembershipCandidates(node, membership.values, membership.operator);
-            if (membershipCandidates !== null) candidates = membershipCandidates;
-            else if (usedEqualityPrefix) candidates = getNodeDocuments(node);
-          }
-          break;
-        }
-
-        const range = getRangeQuery(condition);
-        if (range !== null && !index.multikey) {
-          candidates = getRangeCandidates(node, range);
-        }
-        break;
-      }
-
-      if (candidates === null && usedEqualityPrefix) {
-        candidates = getNodeDocuments(node);
-      }
+      const candidates = collectIndexCandidates(index, query);
       if (candidates === null) continue;
 
       if (bestCandidates === null || candidates.length < bestCandidates.length) {

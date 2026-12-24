@@ -721,6 +721,8 @@ collection.find({ 'address.city': 'New York' }).toArray();
 - **Deep copies:** `find().toArray()`, `findOne`, `aggregate`, `distinct` and `toArray` return fresh data. Mutating a returned result never changes the caller-owned source array.
 - **Strict validation:** unknown query, field and expression operators, unknown pipeline stages and invalid `$unwind`/`$lookup` specs throw an error, so typos fail fast instead of returning empty results. Invalid `$expr` operand shapes (for example a non-array `$eq` value) throw a parse-style error, matching MongoDB. Invalid query operator operands (for example a non-array `$in` value) evaluate to no match.
 - **Object equality:** embedded object conditions ignore key order and compare `undefined` values precisely.
+- **MongoDB null equality class:** a missing field, an explicit `undefined` and an explicit `null` are one equality class for `find`-style conditions — `{ field: null }`, `{ field: undefined }` and `{ $ne: null }` behave exactly like MongoDB (the common soft-delete idiom `{$ne: null}` matches only documents where the field exists and is not null). `$exists` still distinguishes a present `null` from a missing field. Aggregation `$eq`/`$ne` already used this semantics, so both paths agree.
+- **Array element matching:** an array field matches an equality condition when the array itself or **any of its elements** equals it — `{ tags: 'b' }` matches `['a', 'b']`, and range operators (`$lt`/`$lte`/`$gt`/`$gte`) match element-wise too, like MongoDB's multikey semantics. `$elemMatch` supports scalar elements (`{ results: { $elemMatch: { $gte: 80, $lt: 85 } } }`), the `$and`/`$or`/`$nor`/`$not` logical operators over elements, and dotted paths.
 - **Expression equality:** `$eq`/`$ne` compare a missing field as `null` and treat `NaN` as equal to itself. Embedded objects compare key-order-insensitively — MongoDB's aggregation `$eq` is key-order-sensitive, but Qar deliberately keeps this consistent with the query matcher above.
 - **BSON type ordering:** comparisons (`$lt`/`$lte`/`$gt`/`$gte`/`$in`), `sort()` and `$group` `$min`/`$max` use MongoDB's canonical type order — `null < numbers < strings < objects < arrays < booleans < dates` — so mixed-type comparisons return the same result as MongoDB, and sorting mixed types is deterministic.
 - **Expression date arithmetic:** `$add`/`$subtract` support `date ± number` → date and `date − date` → milliseconds, like MongoDB.
@@ -870,6 +872,8 @@ users.createIndex({ tenantId: 1, active: 1 }, { partialFilterExpression: { activ
 - In a **non-sparse** unique index, a missing field and an explicit `null` share the same key; an explicit `undefined` remains distinct.
 - A **sparse** unique index checks only the documents included in the sparse index.
 - A **partial** unique index checks only the documents matching its filter.
+
+**Lookup semantics** stay consistent with the matcher: equality lookups for the null equality class (`null`, `undefined`, missing) consult both key forms, so an indexed `{ field: null }` query returns the same documents as an unindexed scan. A **sparse** index omits the missing-field documents, so it cannot serve null-class equality lookups or `$in` lists that contain `null`/`undefined` (the lookup would miss the omitted documents) and the query falls back to a scan; with an equality prefix on the leading fields it serves the prefix documents as a superset the matcher filters down.
 
 **Sparse indexes** omit a document only when _every_ indexed field path is missing:
 

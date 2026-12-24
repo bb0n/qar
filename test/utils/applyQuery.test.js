@@ -110,10 +110,11 @@ describe('applyQuery', () => {
     expect(res).toEqual([]);
   });
 
-  test.concurrent('undefined vs null matching', () => {
-    const a = [{ v: undefined }, { v: null }];
-    expect(applyQuery(a, { v: undefined })).toEqual([a[0]]);
-    expect(applyQuery(a, { v: null })).toEqual([a[1]]);
+  test.concurrent('undefined, null and missing form one equality class', () => {
+    const a = [{ v: undefined }, { v: null }, {}];
+    expect(applyQuery(a, { v: undefined })).toEqual(a);
+    expect(applyQuery(a, { v: null })).toEqual(a);
+    expect(applyQuery(a, { v: 'x' })).toEqual([]);
   });
 
   test.concurrent('type mismatch numeric comparison does not coerce (strict)', () => {
@@ -634,5 +635,93 @@ describe('applyQuery', () => {
     expect(applyQuery(docs, { 'name.length': 3 }, { indexManager })).toEqual([]);
     expect(applyQuery(docs, { 'meta.constructor': { $exists: true } }, { indexManager })).toEqual([]);
     expect(applyQuery(docs, { name: 'abc' }, { indexManager })).toEqual([docs[0]]);
+  });
+
+  test.concurrent('null equality class covers missing, undefined and null for $ne, $in and $nin', () => {
+    const a = [{ v: null }, { v: undefined }, {}, { v: 1 }];
+    expect(applyQuery(a, { v: null })).toEqual([a[0], a[1], a[2]]);
+    expect(applyQuery(a, { v: undefined })).toEqual([a[0], a[1], a[2]]);
+    expect(applyQuery(a, { v: { $ne: null } })).toEqual([a[3]]);
+    expect(applyQuery(a, { v: { $in: [null, 1] } })).toEqual(a);
+    expect(applyQuery(a, { v: { $nin: [null] } })).toEqual([a[3]]);
+    expect(applyQuery(a, { v: { $eq: null } })).toEqual([a[0], a[1], a[2]]);
+  });
+
+  test.concurrent('null equality extends to array elements', () => {
+    const a = [{ v: [1, null] }, { v: [1] }];
+    expect(applyQuery(a, { v: null })).toEqual([a[0]]);
+    expect(applyQuery(a, { v: { $in: [null] } })).toEqual([a[0]]);
+    expect(applyQuery(a, { v: { $ne: null } })).toEqual([a[1]]);
+  });
+
+  test.concurrent('array fields match by whole array or any single element', () => {
+    const a = [{ tags: ['a', 'b'] }, { tags: ['b'] }, { tags: 'b' }, { tags: ['c'] }, { scores: [80, 85] }];
+    expect(applyQuery(a, { tags: 'b' })).toEqual([a[0], a[1], a[2]]);
+    expect(applyQuery(a, { tags: ['a', 'b'] })).toEqual([a[0]]);
+    expect(applyQuery(a, { tags: { $eq: 'b' } })).toEqual([a[0], a[1], a[2]]);
+    expect(applyQuery(a, { tags: { $ne: 'b' } })).toEqual([a[3], a[4]]);
+    expect(applyQuery(a, { scores: 80 })).toEqual([a[4]]);
+  });
+
+  test.concurrent('$exists distinguishes present null from missing field', () => {
+    const a = [{ v: null }, {}];
+    expect(applyQuery(a, { v: { $exists: true } })).toEqual([a[0]]);
+    expect(applyQuery(a, { v: { $exists: false } })).toEqual([a[1]]);
+  });
+
+  test.concurrent('range operators match array elements like equality', () => {
+    const a = [{ scores: [80, 20] }, { scores: [10] }, { scores: 30 }, { scores: ['x', 5] }];
+    expect(applyQuery(a, { scores: { $gte: 50 } })).toEqual([a[0]]);
+    expect(applyQuery(a, { scores: { $lt: 25 } })).toEqual([a[0], a[1], a[3]]);
+    expect(applyQuery(a, { scores: { $gt: 'a' } })).toEqual([a[3]]);
+  });
+
+  test.concurrent('$elemMatch matches scalar elements against operator conditions', () => {
+    const a = [{ results: [82, 86] }, { results: [79, 90] }, { results: [70] }];
+    expect(applyQuery(a, { results: { $elemMatch: { $gte: 80, $lt: 85 } } })).toEqual([a[0]]);
+    expect(applyQuery(a, { results: { $elemMatch: { $gte: 95 } } })).toEqual([]);
+  });
+
+  test.concurrent('$elemMatch supports logical operators over elements', () => {
+    const a = [
+      { items: [{ price: 10, qty: 2 }, { price: 5, qty: 9 }] },
+      { items: [{ price: 5, qty: 9 }] },
+      { items: [{ price: 10, qty: 9 }] },
+    ];
+    expect(applyQuery(a, { items: { $elemMatch: { $and: [{ price: 10 }, { qty: { $lt: 5 } }] } } })).toEqual([a[0]]);
+    expect(applyQuery(a, { items: { $elemMatch: { $or: [{ price: 10 }, { qty: 2 }] } } })).toEqual([a[0], a[2]]);
+    expect(applyQuery(a, { items: { $elemMatch: { $nor: [{ price: 10 }, { qty: 2 }] } } })).toEqual([a[0], a[1]]);
+    expect(applyQuery(a, { items: { $elemMatch: { $not: { price: 10 } } } })).toEqual([a[0], a[1]]);
+  });
+
+  test.concurrent('$elemMatch supports $regex with $options', () => {
+    const a = [{ names: ['Alice', 'bob'] }];
+    expect(applyQuery(a, { names: { $elemMatch: { $regex: '^a', $options: 'i' } } })).toEqual([a[0]]);
+    expect(applyQuery(a, { names: { $elemMatch: { $regex: '^a' } } })).toEqual([]);
+  });
+
+  test.concurrent('$elemMatch malformed logical clauses match nothing', () => {
+    const a = [{ items: [{ price: 1 }] }];
+    expect(applyQuery(a, { items: { $elemMatch: { $and: { price: 1 } } } })).toEqual([]);
+    expect(applyQuery(a, { items: { $elemMatch: { $or: 'price' } } })).toEqual([]);
+    expect(applyQuery(a, { items: { $elemMatch: { $not: 'price' } } })).toEqual([]);
+    expect(applyQuery(a, { items: { $elemMatch: { $nor: [{ price: 1 }, 'x'] } } })).toEqual([]);
+  });
+
+  test.concurrent('$elemMatch validates operators inside logical clauses', () => {
+    expect(() => applyQuery([], { items: { $elemMatch: { $unknown: 1 } } })).toThrow(/unknown query operator/);
+    expect(() => applyQuery([], { items: { $elemMatch: { $or: [{ price: { $unknown: 1 } }] } } }))
+      .toThrow(/unknown query operator/);
+    expect(() => applyQuery([], { items: { $elemMatch: { $and: [{ price: { $unknown: 1 } }] } } }))
+      .toThrow(/unknown query operator/);
+    expect(() => applyQuery([], { items: { $elemMatch: { $nor: [{ price: { $unknown: 1 } }] } } }))
+      .toThrow(/unknown query operator/);
+    expect(() => applyQuery([], { items: { $elemMatch: { $not: { price: { $unknown: 1 } } } } }))
+      .toThrow(/unknown query operator/);
+  });
+
+  test.concurrent('$elemMatch field conditions resolve dotted paths', () => {
+    const a = [{ items: [{ meta: { score: 9 } }, { meta: { score: 1 } }] }];
+    expect(applyQuery(a, { items: { $elemMatch: { 'meta.score': { $gte: 5 } } } })).toEqual([a[0]]);
   });
 });
