@@ -67,7 +67,9 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $toInt: false })).toBe(0);
     expect(evaluateExpression({ $toDouble: 12.5 })).toBe(12.5);
     expect(() => evaluateExpression({ $toInt: Infinity })).toThrow(/cannot convert/);
-    expect(() => evaluateExpression({ $toDouble: NaN })).toThrow(/cannot convert/);
+    // A double-to-double conversion is a no-op, even for NaN and Infinity.
+    expect(evaluateExpression({ $toDouble: NaN })).toBeNaN();
+    expect(evaluateExpression({ $toDouble: Infinity })).toBe(Infinity);
   });
 
   test('edge cases and invalid forms', () => {
@@ -228,10 +230,16 @@ describe('expressions extensions', () => {
     const dt = evaluateExpression({ $toDate: '2020-01-01T00:00:00Z' });
     expect(dt instanceof Date).toBe(true);
     expect(dt.getUTCFullYear()).toBe(2020);
+    // Booleans are not a supported date input, like MongoDB.
+    expect(() => evaluateExpression({ $toDate: true })).toThrow(/cannot convert/);
 
     expect(evaluateExpression({ $concat: [{ $toString: 5 }, 'x'] })).toBe('5x');
 
-    expect(evaluateExpression({ $substr: ['hello', '1', '2'] })).toBe('el');
+    expect(evaluateExpression({ $substr: ['hello', 1, 2] })).toBe('el');
+    // Legacy semantics: negative start yields "", negative length yields the rest.
+    expect(evaluateExpression({ $substr: ['hello', 3, -1] })).toBe('lo');
+    expect(evaluateExpression({ $substr: ['hello', -2, 3] })).toBe('');
+    expect(evaluateExpression({ $substr: [null, 0, 2] })).toBe('');
   });
 
   test('null/undefined expr and evaluateOperand $$ missing, indexOf start fallback and strLen null throw', () => {
@@ -244,8 +252,15 @@ describe('expressions extensions', () => {
     // $strLenCP with null throws (MongoDB requires a string)
     expect(() => evaluateExpression({ $strLenCP: null })).toThrow(/\$strLenCP requires a string/);
 
-    // indexOf with non-numeric start falls back to 0
-    expect(evaluateExpression({ $indexOfCP: ['hello', 'l', 'not-a-number'] })).toBe(2);
+    // indexOf start must be a non-negative integer; a nullish string yields null
+    expect(() => evaluateExpression({ $indexOfCP: ['hello', 'l', 'not-a-number'] })).toThrow(/non-negative integer start/);
+    expect(() => evaluateExpression({ $indexOfCP: ['vanilla', 'll', -1] })).toThrow(/non-negative integer start/);
+    expect(() => evaluateExpression({ $indexOfCP: ['vanilla', 'll', 2, -1] })).toThrow(/non-negative integer end/);
+    expect(() => evaluateExpression({ $indexOfCP: ['hello', 5] })).toThrow(/requires a string argument/);
+    expect(evaluateExpression({ $indexOfCP: [null, 'foo'] })).toBeNull();
+    // A start beyond the end yields -1.
+    expect(evaluateExpression({ $indexOfCP: ['vanilla', 'll', 3, 2] })).toBe(-1);
+    expect(() => evaluateExpression({ $indexOfCP: [5, 'foo'] })).toThrow(/requires a string argument/);
   });
 
   test('$filter/$map/$reduce with ctx.__vars and $switch/default and toInt/toDouble fallbacks', () => {
@@ -270,8 +285,9 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $toInt: 12.9 })).toBe(12);
     expect(evaluateExpression({ $toDouble: null })).toBeNull();
 
-    // substr with non-numeric start/len -> '' (start/len become 0)
-    expect(evaluateExpression({ $substr: ['hello', 'x', 'y'] })).toBe('');
+    // substr start/len must be integers; non-numeric arguments throw, like MongoDB
+    expect(() => evaluateExpression({ $substr: ['hello', 'x', 'y'] })).toThrow(/requires an integer start/);
+    expect(() => evaluateExpression({ $substr: ['hello', 1, 'y'] })).toThrow(/requires an integer length/);
   });
 
   test('$toDecimal converts like $toDouble without a Decimal128 type', () => {
@@ -281,7 +297,8 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $toDecimal: null })).toBeNull();
     expect(evaluateExpression({ $toDecimal: '$missing' }, {})).toBeNull();
     expect(() => evaluateExpression({ $toDecimal: {} })).toThrow(/cannot convert/);
-    expect(() => evaluateExpression({ $toDecimal: NaN })).toThrow(/cannot convert/);
+    // A decimal conversion is a no-op for numbers, even NaN and Infinity.
+    expect(evaluateExpression({ $toDecimal: NaN })).toBeNaN();
   });
 
   test('$convert follows the MongoDB conversion rules', () => {
@@ -302,11 +319,18 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $convert: { input: 3.9, to: 'long' } })).toBe(3);
     expect(evaluateExpression({ $convert: { input: '5.5', to: 'double' } })).toBe(5.5);
     expect(evaluateExpression({ $convert: { input: '2.5', to: 'decimal' } })).toBeCloseTo(2.5);
-    // Boolean targets: only 'true'/'false' strings
-    expect(evaluateExpression({ $convert: { input: 'false', to: 'bool' } })).toBe(false);
+    // Boolean targets: every string, date, array and object converts to true,
+    // like MongoDB; numbers follow zero/nonzero rules.
+    expect(evaluateExpression({ $convert: { input: 'false', to: 'bool' } })).toBe(true);
+    expect(evaluateExpression({ $convert: { input: '', to: 'bool' } })).toBe(true);
     expect(evaluateExpression({ $convert: { input: 0, to: 'bool' } })).toBe(false);
-    // Date targets
+    expect(evaluateExpression({ $convert: { input: new Date(), to: 'bool' } })).toBe(true);
+    // Date targets: booleans and non-ISO strings throw, like MongoDB.
     expect(evaluateExpression({ $convert: { input: 0, to: 'date' } }).getTime()).toBe(0);
+    // Double targets: numbers pass through untouched (NaN/Infinity no-op).
+    expect(evaluateExpression({ $convert: { input: NaN, to: 'double' } })).toBeNaN();
+    // String targets: dates render as ISO-8601.
+    expect(evaluateExpression({ $convert: { input: new Date('2020-06-15T10:30:00Z'), to: 'string' } })).toBe('2020-06-15T10:30:00.000Z');
     // onNull / onError
     expect(evaluateExpression({ $convert: { input: '$x', to: 'int', onNull: 0 } }, {})).toBe(0);
     expect(evaluateExpression({ $convert: { input: '$x', to: 'int' } }, {})).toBeNull();
@@ -319,11 +343,11 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $convert: { input: 'abc', to: 'int' } })).toThrow(/cannot convert/);
     expect(() => evaluateExpression({ $convert: { input: 2147483648, to: 'int' } })).toThrow(/cannot convert .* to int/);
     expect(() => evaluateExpression({ $convert: { input: '9007199254740993', to: 'long' } })).toThrow(/cannot convert .* to long/);
-    expect(() => evaluateExpression({ $convert: { input: 'yes', to: 'bool' } })).toThrow(/cannot convert .* to bool/);
-    expect(() => evaluateExpression({ $convert: { input: new Date(), to: 'bool' } })).toThrow(/conversion to bool from: date/);
-    expect(() => evaluateExpression({ $convert: { input: NaN, to: 'double' } })).toThrow(/cannot convert/);
+    expect(() => evaluateExpression({ $convert: { input: true, to: 'date' } })).toThrow(/cannot convert .* to date/);
     expect(() => evaluateExpression({ $convert: { input: [], to: 'string' } })).toThrow(/conversion to string from: array/);
     expect(() => evaluateExpression({ $convert: { input: 'not-a-date', to: 'date' } })).toThrow(/cannot convert .* to date/);
+    // ISO-prefixed strings pass the pre-check but must still be real calendar dates.
+    expect(() => evaluateExpression({ $convert: { input: '2017-02-30T00:00:00Z', to: 'date' } })).toThrow(/cannot convert .* to date/);
     expect(() => evaluateExpression({ $convert: { input: 5, to: 'regex' } })).toThrow(/unsupported conversion to: regex/);
     expect(() => evaluateExpression({ $convert: { input: 5, to: 5 } })).toThrow(/unsupported conversion to: 5/);
     expect(() => evaluateExpression({ $convert: { input: 5, to: {} } })).toThrow(/unsupported conversion to/);
@@ -423,13 +447,42 @@ describe('expressions extensions', () => {
   test('$substrCP slices by code points', () => {
     expect(evaluateExpression({ $substrCP: ['hello', 1, 3] })).toBe('ell');
     expect(evaluateExpression({ $substrCP: ['🙂🙂🙂', 0, 2] })).toBe('🙂🙂');
-    expect(evaluateExpression({ $substrCP: ['hello', 'x', 'y'] })).toBe('');
+    // Nullish input yields the empty string; negative bounds throw, like MongoDB.
+    expect(evaluateExpression({ $substrCP: [null, 0, 2] })).toBe('');
+    expect(() => evaluateExpression({ $substrCP: ['abcde', 1, -3] })).toThrow(/non-negative integer length/);
+    expect(() => evaluateExpression({ $substrCP: ['hello', 'x', 'y'] })).toThrow(/non-negative integer start/);
   });
 
   test('$filter honors the limit option', () => {
     const spec = { $filter: { input: [1, 2, 3, 4, 5], cond: { $gt: ['$$this', 1] }, limit: 2 } };
     expect(evaluateExpression(spec)).toEqual([2, 3]);
     expect(evaluateExpression({ $filter: { input: [1, 2, 3], cond: { $gt: ['$$this', 1] } } })).toEqual([2, 3]);
+  });
+
+  test('$filter limit validation follows MongoDB', () => {
+    // A null limit means "no limit", like MongoDB.
+    expect(evaluateExpression({ $filter: { input: [1, 2, 3, 4], cond: { $gt: ['$$this', 1] }, limit: null } })).toEqual([2, 3, 4]);
+    expect(() => evaluateExpression({ $filter: { input: [1, 2, 3], cond: true, limit: 0 } })).toThrow(/limit must resolve to a positive integer/);
+    expect(() => evaluateExpression({ $filter: { input: [1, 2, 3], cond: true, limit: -1 } })).toThrow(/limit must resolve to a positive integer/);
+    expect(() => evaluateExpression({ $filter: { input: [1, 2, 3], cond: true, limit: 1.5 } })).toThrow(/limit must resolve to a positive integer/);
+    expect(() => evaluateExpression({ $filter: { input: [1, 2, 3], cond: true, limit: 'two' } })).toThrow(/limit must resolve to a positive integer/);
+  });
+
+  test('$filter, $map and $reduce follow MongoDB null semantics', () => {
+    // A nullish input yields null (not an error), like MongoDB.
+    expect(evaluateExpression({ $filter: { input: '$missing', cond: true } })).toBeNull();
+    expect(evaluateExpression({ $filter: { input: null, cond: true } })).toBeNull();
+    expect(evaluateExpression({ $map: { input: '$missing', in: '$$this' } })).toBeNull();
+    expect(evaluateExpression({ $map: { input: null, in: '$$this' } })).toBeNull();
+    expect(evaluateExpression({ $reduce: { input: null, initialValue: 0, in: '$$value' } })).toBeNull();
+    // Non-array, non-null input still throws.
+    expect(() => evaluateExpression({ $map: { input: 'x', in: '$$this' } })).toThrow(/requires an array input/);
+    // A missing initialValue throws instead of silently reducing from null.
+    expect(() => evaluateExpression({ $reduce: { input: [1, 2], in: '$$value' } })).toThrow(/requires an initialValue/);
+    // A nullish initialValue is legal (it only cannot be absent).
+    expect(
+      evaluateExpression({ $reduce: { input: [1, 2], initialValue: null, in: { $ifNull: ['$$value', 'was-null'] } } }),
+    ).toBe('was-null');
   });
 
   test('$mod and $abs', () => {
@@ -772,6 +825,8 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $range: [0, 2, 1.5] })).toThrow(/\$range requires a non-zero integer step/);
     expect(() => evaluateExpression({ $range: [0, 2, 3, 4] })).toThrow(/requires an array of 2 or 3 operands/);
     expect(() => evaluateExpression({ $range: [0] })).toThrow(/requires an array of 2 or 3 operands/);
+    // An oversized range is rejected up front instead of hanging or exhausting memory.
+    expect(() => evaluateExpression({ $range: [0, 101000000] })).toThrow(/element limit/);
   });
 
   test('$zip transposes input arrays', () => {
@@ -1121,12 +1176,16 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $toDate: '$missing' }, { other: 1 })).toBe(null);
     expect(() => evaluateExpression({ $toDate: 'Dec 24 2026' })).toThrow(/cannot convert/);
     expect(() => evaluateExpression({ $toDate: '2020-13-99' })).toThrow(/cannot convert/);
+    // ISO strings that pass the prefix check must still be real calendar dates.
+    expect(() => evaluateExpression({ $toDate: '2017-02-30' })).toThrow(/cannot convert/);
   });
 
   test('$dateToString formats dates with format specifiers', () => {
     const date = new Date('1975-01-21T00:31:22.789Z');
     expect(evaluateExpression({ $dateToString: { format: '%Y-%m-%d', date } })).toBe('1975-01-21');
     expect(evaluateExpression({ $dateToString: { date } })).toBe('1975-01-21T00:31:22.789Z');
+    // The default format is ISO with milliseconds.
+    expect(evaluateExpression({ $dateToString: { date: new Date('2020-03-05T01:02:03.456Z') } })).toBe('2020-03-05T01:02:03.456Z');
     expect(evaluateExpression({ $dateToString: { format: '%d/%m/%Y %H:%M:%S.%L', date } })).toBe('21/01/1975 00:31:22.789');
     expect(evaluateExpression({ $dateToString: { format: '%j|%w|%u|%U|%V|%G', date } })).toBe('021|3|2|03|04|1975');
     expect(evaluateExpression({ $dateToString: { format: '%b %B %%', date } })).toBe('Jan January %');
@@ -1136,7 +1195,11 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $dateToString: { date: null } })).toBeNull();
     expect(() => evaluateExpression({ $dateToString: { date, format: '%q' } })).toThrow(/unknown format specifier %q/);
     expect(() => evaluateExpression({ $dateToString: { date: 'x' } })).toThrow(/\$dateToString requires a date or numeric argument/);
-    expect(() => evaluateExpression({ $dateToString: { format: '%Y' } })).toThrow(/\$dateToString requires a date field/);
+    // Numeric NaN never yields a valid date.
+    expect(() => evaluateExpression({ $dateToString: { date: NaN } })).toThrow(/\$dateToString requires a valid date/);
+    // A missing date field behaves like a nullish date: onNull (or null) applies.
+    expect(evaluateExpression({ $dateToString: { format: '%Y' } })).toBeNull();
+    expect(evaluateExpression({ $dateToString: { format: '%Y', onNull: 'none' } })).toBe('none');
     expect(() => evaluateExpression({ $dateToString: { date, format: 5 } })).toThrow(/requires format to be a string/);
     expect(() => evaluateExpression({ $dateToString: ['x'] })).toThrow(/\$dateToString requires an object argument/);
   });
@@ -1177,6 +1240,13 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $dateFromString: { dateString: 'bad', onError: 'nope' } })).toBe('nope');
     expect(evaluateExpression({ $dateFromString: { dateString: 'bad', onError: '$m' } }, { m: null })).toBeNull();
     expect(() => evaluateExpression({ $dateFromString: { dateString: 'bad' } })).toThrow(/cannot parse "bad"/);
+    // Out-of-range dates must fail instead of silently rolling over (2017-02-30 → March 2).
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '2017-02-30' } })).toThrow(/out of range/);
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '2023-02-29' } })).toThrow(/out of range/);
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '2017-02-30T12:00:00Z' } })).toThrow(/out of range/);
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '2017-02-30', format: '%Y-%m-%d' } })).toThrow(/does not match the format/);
+    expect(evaluateExpression({ $dateFromString: { dateString: '2016-02-29' } })).toEqual(new Date('2016-02-29T00:00:00Z'));
+    expect(evaluateExpression({ $dateFromString: { dateString: '2017-02-30', onError: 'fallback' } })).toBe('fallback');
     expect(() => evaluateExpression({ $dateFromString: { dateString: 5 } })).toThrow(/requires dateString to be a string/);
     expect(() => evaluateExpression({ $dateFromString: { dateString: '20-01-2020', format: '%m-%d-%Y' } })).toThrow(
       /does not match the format/,
@@ -1184,7 +1254,43 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $dateFromString: { dateString: 'nope', format: '%m-%d-%Y' } })).toThrow(
       /does not match the format/,
     );
-    expect(() => evaluateExpression({ $dateFromString: { dateString: 'x', format: '%z' } })).toThrow(/unsupported format specifier %z/);
+    expect(() => evaluateExpression({ $dateFromString: { dateString: 'x', format: '%N' } })).toThrow(/unsupported format specifier %N/);
+    // The %z specifier parses a UTC offset and shifts the parsed time.
+    expect(evaluateExpression({ $dateFromString: { dateString: '2020-01-31 12:05:28 +0230', format: '%Y-%m-%d %H:%M:%S %z' } })).toEqual(
+      new Date('2020-01-31T09:35:28.000Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: '2020-01-31 12:05:28 Z', format: '%Y-%m-%d %H:%M:%S %z' } })).toEqual(
+      new Date('2020-01-31T12:05:28.000Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: '2020-01-31 12:05:28 -0230', format: '%Y-%m-%d %H:%M:%S %z' } })).toEqual(
+      new Date('2020-01-31T14:35:28.000Z'),
+    );
+    // %B (full month names), %b and %j (day of year) parse like MongoDB.
+    expect(evaluateExpression({ $dateFromString: { dateString: 'March 05 2024', format: '%B %d %Y' } })).toEqual(
+      new Date('2024-03-05T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: '059 2024', format: '%j %Y' } })).toEqual(
+      new Date('2024-02-28T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: '060 2023', format: '%j %Y' } })).toEqual(
+      new Date('2023-03-01T00:00:00Z'),
+    );
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '367 2020', format: '%j %Y' } })).toThrow(/does not match the format/);
+    // %w/%u weekday and %U/%V week-number specifiers are validated like MongoDB.
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '0 2020', format: '%w %Y' } })).toThrow(/does not match the format/);
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '8 2020', format: '%u %Y' } })).toThrow(/does not match the format/);
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '54 2020', format: '%U %Y' } })).toThrow(/does not match the format/);
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '00 2020', format: '%V %Y' } })).toThrow(/does not match the format/);
+    expect(evaluateExpression({ $dateFromString: { dateString: '2024 12', format: '%G %V' } })).toEqual(
+      new Date('2024-01-01T00:00:00Z'),
+    );
+    // %Z parses a whole-number-of-minutes UTC offset.
+    expect(evaluateExpression({ $dateFromString: { dateString: '2020-01-31 12:05:28 60', format: '%Y-%m-%d %H:%M:%S %Z' } })).toEqual(
+      new Date('2020-01-31T11:05:28.000Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: '2020-01-31 12:05:28 0', format: '%Y-%m-%d %H:%M:%S %Z' } })).toEqual(
+      new Date('2020-01-31T12:05:28.000Z'),
+    );
     expect(() => evaluateExpression({ $dateFromString: { format: '%Y' } })).toThrow(/requires a dateString field/);
     expect(() => evaluateExpression({ $dateFromString: { dateString: 'x', format: 5 } })).toThrow(/requires format to be a string/);
     expect(() => evaluateExpression({ $dateFromString: ['x'] })).toThrow(/\$dateFromString requires an object argument/);
@@ -1351,6 +1457,8 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $mergeObjects: [{ a: 1 }, { a: 2, b: 2 }, { a: 3, c: 3 }] })).toEqual({ a: 3, b: 2, c: 3 });
     expect(evaluateExpression({ $mergeObjects: '$blogPosts' }, { blogPosts: [{ a: 1 }, { b: 2 }] })).toEqual({ a: 1, b: 2 });
     expect(evaluateExpression({ $mergeObjects: [] })).toEqual({});
+    // A single document (non-array) input is accepted, like MongoDB.
+    expect(evaluateExpression({ $mergeObjects: { a: 1 } })).toEqual({ a: 1 });
     expect(() => evaluateExpression({ $mergeObjects: [{ a: 1 }, 5] })).toThrow(/\$mergeObjects requires document inputs/);
   });
 
