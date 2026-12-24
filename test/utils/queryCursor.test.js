@@ -80,15 +80,24 @@ describe('QueryCursor - additional branch tests', () => {
     expect(QueryCursor.from(items, {}, null).limit(Infinity).toArray().length).toBe(5);
   });
 
-  test('sort direction -1 and default path', () => {
+  test('sort direction -1 and invalid directions throw like MongoDB', () => {
     const items = [
       { id: 1, v: 1 },
       { id: 2, v: 2 },
     ];
     const desc = QueryCursor.from(items, {}, null).sort({ v: -1 }).toArray();
     expect(desc[0].v).toBe(2);
-    const other = QueryCursor.from(items, {}, null).sort({ v: 0 }).toArray();
-    expect(other[0].v).toBe(1);
+    // MongoDB (sort_pattern.cpp) rejects 0 / 2 with code 15975 and string values
+    // with code 15974, instead of sorting them as ascending.
+    expect(() => QueryCursor.from(items, {}, null).sort({ v: 0 }).toArray()).toThrow(
+      /\$sort key ordering must be 1 \(for ascending\) or -1 \(for descending\)/,
+    );
+    expect(() => QueryCursor.from(items, {}, null).sort({ v: 2 }).toArray()).toThrow(
+      /\$sort key ordering must be 1 \(for ascending\) or -1 \(for descending\)/,
+    );
+    expect(() => QueryCursor.from(items, {}, null).sort({ v: 'asc' }).toArray()).toThrow(
+      /Illegal key in \$sort specification: v: "asc"/,
+    );
   });
 
   test('project(spec) sets projection and skip(n) works', () => {

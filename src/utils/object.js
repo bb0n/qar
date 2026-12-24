@@ -96,9 +96,19 @@ const sortValueCompare = (a, b) => {
 const sortDocuments = (docs, spec) => {
   if (!spec || typeOf(spec) !== 'object' || typeOf(docs) !== 'array') return docs;
   const keys = Object.keys(spec);
+  for (const k of keys) {
+    // Find and aggregation validate sort directions the same way (sort_pattern.cpp):
+    // 15974 for non-numeric values, 15975 for numbers other than 1 / -1.
+    if (typeof spec[k] !== 'number') {
+      throw new Error(`[sort] Illegal key in $sort specification: ${k}: ${JSON.stringify(spec[k])}`);
+    }
+    if (spec[k] !== 1 && spec[k] !== -1) {
+      throw new Error('[sort] $sort key ordering must be 1 (for ascending) or -1 (for descending)');
+    }
+  }
   return docs.slice().sort((a, b) => {
     for (const k of keys) {
-      const dir = spec[k] === -1 ? -1 : 1;
+      const dir = spec[k];
       const cmp = sortValueCompare(arraySortValue(objValueResolve(a, k), dir), arraySortValue(objValueResolve(b, k), dir));
       if (cmp !== 0) return cmp * dir;
     }

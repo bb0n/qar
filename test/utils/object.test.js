@@ -278,6 +278,24 @@ describe('object helpers', () => {
     expect(sortDocuments([{ v: [] }, { v: [] }], { v: 1 })).toEqual([{ v: [] }, { v: [] }]);
   });
 
+  test('sortDocuments rejects direction values other than 1 and -1, like MongoDB', () => {
+    const docs = [{ v: 1 }];
+    // Numbers other than ±1 fail with MongoDB's 15975 message.
+    for (const dir of [0, 2, -2, NaN]) {
+      expect(() => sortDocuments(docs, { v: dir })).toThrow(
+        /\$sort key ordering must be 1 \(for ascending\) or -1 \(for descending\)/,
+      );
+    }
+    // Non-numeric values fail with the 15974 message.
+    expect(() => sortDocuments(docs, { v: 'asc' })).toThrow(/Illegal key in \$sort specification: v: "asc"/);
+    expect(() => sortDocuments(docs, { v: null })).toThrow(/Illegal key in \$sort specification: v: null/);
+    expect(() => sortDocuments(docs, { v: { meta: 'textScore' } })).toThrow(
+      /Illegal key in \$sort specification: v: /,
+    );
+    // A valid spec still sorts, including multi-key specs.
+    expect(sortDocuments([{ v: 2 }, { v: 1 }], { v: 1, w: -1 }).map((d) => d.v)).toEqual([1, 2]);
+  });
+
   describe('deepEqual', () => {
     test('returns true for identical primitives', () => {
       expect(deepEqual(1, 1)).toBe(true);

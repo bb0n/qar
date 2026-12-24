@@ -263,6 +263,11 @@ describe('aggregate extended', () => {
     const sortedDesc = data.aggregate([{ $sort: { id: -1 } }]);
     expect(sortedDesc[0].id).toBe(3);
 
+    // Invalid sort directions are rejected like MongoDB (sort_pattern.cpp, 15975).
+    expect(() => data.aggregate([{ $sort: { id: 2 } }])).toThrow(
+      /\$sort key ordering must be 1 \(for ascending\) or -1 \(for descending\)/,
+    );
+
     const proj = data.aggregate([{ $project: null }]);
     expect(Array.isArray(proj)).toBe(true);
 
