@@ -270,6 +270,8 @@ users.distinct('$role');
 // => ['user', 'admin']
 ```
 
+Like MongoDB, an array-valued field contributes each of its elements as a separate value (`[{tags:['a','b']},{tags:['b','c']}] → ['a','b','c']`), and values dedupe by deep equality, so embedded objects ignore key order.
+
 #### `aggregate(pipeline)`
 
 Execute an aggregation pipeline. See [Aggregation Pipeline](#aggregation-pipeline) section.
@@ -308,6 +310,8 @@ users.find({}).sort({ role: 1, age: -1 }).toArray();
 // null/missing < numbers < strings < objects < arrays < booleans < dates
 ```
 
+An invalid spec (for example a string or `null`) throws a `TypeError` instead of silently returning unsorted results.
+
 #### `skip(n)`
 
 Skip the first `n` results (useful for pagination).
@@ -318,10 +322,11 @@ users.find({}).skip(10).toArray();
 
 #### `limit(n)`
 
-Limit results to `n` items.
+Limit results to `n` items. A negative `n` returns up to `|n|` items, like MongoDB's cursor semantics.
 
 ```javascript
 users.find({}).limit(5).toArray();
+users.find({}).limit(-5).toArray(); // same as limit(5)
 ```
 
 #### `project(spec)`
