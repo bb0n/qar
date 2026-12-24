@@ -106,6 +106,17 @@ describe('Qar convenience methods', () => {
     expect(q.find({ value: 'x' }).toArray()).toEqual([{ value: 'x' }]);
     expect(getCandidates).toHaveBeenCalledWith({ value: 'x' });
   });
+
+  test('indexed find results are deep copies', () => {
+    const source = [{ id: 1, nested: { value: 1 } }];
+    const q = new Qar(source);
+    q.createIndex({ id: 1 });
+
+    const result = q.find({ id: 1 }).toArray();
+    result[0].nested.value = 99;
+    expect(source[0].nested.value).toBe(1);
+  });
+
   test('getIndexes returns MongoDB-shaped metadata without exposing internal maps', () => {
     const q = new Qar([{ email: 'alice@example.com' }]);
     q.createIndex({ email: 1 }, { name: 'email_lookup' });

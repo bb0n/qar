@@ -129,7 +129,7 @@ Creates a new Qar instance with your array of objects.
 
 #### Index management
 
-\`createIndex(keys, options?)\` creates a single-field index and returns its name. \`getIndexes()\` lists index descriptions, \`dropIndex(nameOrKey)\` removes one index, and \`dropIndexes()\` removes all indexes. Indexes are used automatically when a query contains a supported equality predicate.
+`createIndex(keys, options?)` creates a single-field index and returns its name. `getIndexes()` lists index descriptions, `dropIndex(nameOrKey)` removes one index, and `dropIndexes()` removes all indexes. Indexes are used automatically when a query contains a supported equality predicate.
 
 ### Methods
 
@@ -150,7 +150,7 @@ users.find({ active: true }).sort({ name: 1 }).skip(10).limit(5).toArray();
 
 #### `findOne(query, projection?)`
 
-Returns the first object matching the query, or `null` if not found. Supports the same options as `find()`.
+Returns the first object matching the query, or `null` if not found. Supports the same projection behavior as `find()`.
 
 ```javascript
 users.findOne({ name: 'Alice' });
@@ -183,7 +183,7 @@ users.exists({ age: { $lt: 18 } });
 
 #### `distinct(field, query?)`
 
-Returns an array of unique values for the specified field. Optionally filter items first with a query, and pass index hints via `options`.
+Returns an array of unique values for the specified field. Optionally filter items first with a query; Qar selects a suitable index automatically.
 
 ```javascript
 users.distinct('role');
@@ -480,9 +480,9 @@ posts.find(
 
 ## Index Management (Large Datasets)
 
-Qar supports MongoDB-style index management through \`createIndex()\`, \`getIndexes()\`, \`dropIndex()\`, and \`dropIndexes()\`. Indexes are owned by a \`Qar\` instance and are used automatically for supported exact-equality queries.
+Qar supports MongoDB-style index management through `createIndex()`, `getIndexes()`, `dropIndex()`, and `dropIndexes()`. Indexes are owned by a `Qar` instance and are used automatically for supported exact-equality queries.
 
-\`\`\`javascript
+```javascript
 const items = [
   { id: 1, category: 'electronics', price: 299 },
   { id: 2, category: 'books', price: 19 },
@@ -510,13 +510,13 @@ const books = products.find({ category: { $eq: 'books' } }).toArray();
 products.dropIndex('category_1');
 products.dropIndex({ price: -1 });
 products.dropIndexes(); // remove all indexes
-\`\`\`
+```
 
 **Supported behavior:**
 
-- Single-field indexes with ascending (\`1\`) or descending (\`-1\`) key direction.
+- Single-field indexes with ascending (`1`) or descending (`-1`) key direction.
 - Dotted field paths, custom index names, and MongoDB-style default names.
-- Automatic index selection for direct equality and \`$eq\` predicates in \`find()\`, \`findOne()\`, \`count()\`, \`exists()\`, \`distinct()\`, and a first-stage aggregation \`$match\`.
+- Automatic index selection for direct equality and `$eq` predicates in `find()`, `findOne()`, `count()`, `exists()`, `distinct()`, and a first-stage aggregation `$match`.
 - Index candidates are always checked by Qar's normal query matcher.
 
 **Index maintenance is the caller's responsibility.** Qar retains the original array reference and does not observe external mutations. If documents are inserted, removed, reordered, or an indexed value changes, drop and recreate the affected index before relying on indexed queries. An out-of-date index can omit valid results. Queries without a suitable index continue to use a full collection scan.

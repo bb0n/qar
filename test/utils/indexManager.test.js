@@ -61,6 +61,7 @@ describe('IndexManager', () => {
 
     expect(manager.createIndex({ email: 1 }, { name: 'email_lookup' })).toBe('email_lookup');
     expect(manager.createIndex({ email: 1 })).toBe('email_lookup');
+    expect(manager.createIndex({ email: 1 }, { name: 'email_lookup' })).toBe('email_lookup');
     expect(manager.getIndexes()).toEqual([{ v: 2, key: { email: 1 }, name: 'email_lookup' }]);
     expect(() => manager.createIndex({ email: 1 }, { name: 'another_name' })).toThrow(/different name/);
   });
@@ -90,9 +91,11 @@ describe('IndexManager', () => {
   test('validates key specifications and directions', () => {
     const manager = new IndexManager([]);
     expect(() => manager.createIndex(null)).toThrow(/plain object/);
+    expect(() => manager.createIndex(new Map())).toThrow(/plain object/);
     expect(() => manager.createIndex({})).toThrow(/single-field/);
     expect(() => manager.createIndex({ a: 1, b: 1 })).toThrow(/single-field/);
     expect(() => manager.createIndex({ 'a..b': 1 })).toThrow(/field path/);
+    expect(() => manager.createIndex({ '': 1 })).toThrow(/field path/);
     expect(() => manager.createIndex({ $field: 1 })).toThrow(/field path/);
     expect(() => manager.createIndex({ a: 0 })).toThrow(/direction/);
   });
@@ -118,6 +121,11 @@ describe('IndexManager', () => {
 
     const nonPlain = new IndexManager([{ value: new Map() }]);
     expect(() => nonPlain.createIndex({ value: 1 })).toThrow(/non-plain object/);
+
+    const circularArrayValue = [];
+    circularArrayValue.push(circularArrayValue);
+    const circularArray = new IndexManager([{ value: circularArrayValue }]);
+    expect(() => circularArray.createIndex({ value: 1 })).toThrow(/circular index value/);
   });
 
   test('returns an empty index list and validates missing drop targets', () => {
