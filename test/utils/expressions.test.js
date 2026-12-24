@@ -627,6 +627,90 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $concatArrays: 'x' })).toThrow(/\$concatArrays requires an array of operands/);
   });
 
+  test('$range generates integer sequences', () => {
+    expect(evaluateExpression({ $range: [0, 10, 2] })).toEqual([0, 2, 4, 6, 8]);
+    expect(evaluateExpression({ $range: [10, 0, -2] })).toEqual([10, 8, 6, 4, 2]);
+    expect(evaluateExpression({ $range: [0, 10, -2] })).toEqual([]);
+    expect(evaluateExpression({ $range: [0, 5] })).toEqual([0, 1, 2, 3, 4]);
+    expect(evaluateExpression({ $range: [0, '$b'] }, { b: 3 })).toEqual([0, 1, 2]);
+    expect(() => evaluateExpression({ $range: [0, 10, 0] })).toThrow(/\$range requires a non-zero integer step/);
+    expect(() => evaluateExpression({ $range: [0.5, 2] })).toThrow(/requires integer start and end arguments/);
+    expect(() => evaluateExpression({ $range: [0, 2, 1.5] })).toThrow(/\$range requires a non-zero integer step/);
+    expect(() => evaluateExpression({ $range: [0, 2, 3, 4] })).toThrow(/requires an array of 2 or 3 operands/);
+    expect(() => evaluateExpression({ $range: [0] })).toThrow(/requires an array of 2 or 3 operands/);
+  });
+
+  test('$zip transposes input arrays', () => {
+    expect(evaluateExpression({ $zip: { inputs: [['a'], ['b'], ['c']] } })).toEqual([['a', 'b', 'c']]);
+    expect(evaluateExpression({ $zip: { inputs: [['a'], ['b', 'c']] } })).toEqual([['a', 'b']]);
+    expect(evaluateExpression({ $zip: { inputs: [[1], [2, 3]], useLongestLength: true } })).toEqual([[1, 2], [null, 3]]);
+    expect(evaluateExpression({ $zip: { inputs: [[1], [2, 3], [4]], useLongestLength: true, defaults: ['a', 'b', 'c'] } })).toEqual([[1, 2, 4], ['a', 3, 'c']]);
+    expect(evaluateExpression({ $zip: { inputs: [[1], [2, 3]], useLongestLength: true, defaults: [] } })).toEqual([[1, 2], [null, 3]]);
+    expect(evaluateExpression({ $zip: { inputs: [] } })).toEqual([]);
+    expect(evaluateExpression({ $zip: { inputs: [null, [1]] } })).toBeNull();
+    expect(() => evaluateExpression({ $zip: { inputs: [1] } })).toThrow(/only supports array inputs/);
+    expect(() => evaluateExpression({ $zip: { inputs: [[1]], defaults: ['x'] } })).toThrow(/useLongestLength: true to use defaults/);
+    expect(() => evaluateExpression({ $zip: { inputs: [[1], [2]], useLongestLength: true, defaults: ['x'] } })).toThrow(/one default per input/);
+    expect(() => evaluateExpression({ $zip: { inputs: [[1]], useLongestLength: 'yes' } })).toThrow(/useLongestLength to be a boolean/);
+    expect(() => evaluateExpression({ $zip: ['a'] })).toThrow(/\$zip requires an object argument/);
+    expect(() => evaluateExpression({ $zip: {} })).toThrow(/requires an inputs array/);
+  });
+
+  test('$sortArray sorts by value or sort specification', () => {
+    const team = [
+      { name: 'pat', age: 30, address: { city: 'London' } },
+      { name: 'dallas', age: 36, address: { city: 'Palo Alto' } },
+      { name: 'charlie', age: 42, address: { city: 'New Brunswick' } },
+    ];
+    expect(evaluateExpression({ $sortArray: { input: team, sortBy: { name: 1 } } }).map((d) => d.name)).toEqual([
+      'charlie',
+      'dallas',
+      'pat',
+    ]);
+    expect(evaluateExpression({ $sortArray: { input: team, sortBy: { 'address.city': -1 } } }).map((d) => d.name)).toEqual([
+      'dallas',
+      'charlie',
+      'pat',
+    ]);
+    expect(evaluateExpression({ $sortArray: { input: team, sortBy: { age: -1, name: 1 } } }).map((d) => d.name)).toEqual([
+      'charlie',
+      'dallas',
+      'pat',
+    ]);
+    expect(evaluateExpression({ $sortArray: { input: [1, 4, 1, 6, 12, 5], sortBy: 1 } })).toEqual([1, 1, 4, 5, 6, 12]);
+    expect(evaluateExpression({ $sortArray: { input: [3, 1, 2], sortBy: -1 } })).toEqual([3, 2, 1]);
+    // BSON type order: strings sort after numbers.
+    expect(evaluateExpression({ $sortArray: { input: [20, 4, 'x', 5], sortBy: 1 } })).toEqual([4, 5, 20, 'x']);
+    expect(evaluateExpression({ $sortArray: { input: null, sortBy: 1 } })).toBeNull();
+    expect(evaluateExpression({ $sortArray: { input: '$missing', sortBy: 1 } })).toBeNull();
+    expect(() => evaluateExpression({ $sortArray: { input: 1, sortBy: 1 } })).toThrow(/requires an array input/);
+    expect(() => evaluateExpression({ $sortArray: { input: [1] } })).toThrow(/requires input and sortBy fields/);
+    expect(() => evaluateExpression({ $sortArray: { input: [1], sortBy: 'x' } })).toThrow(
+      /sortBy to be 1, -1 or a sort specification/,
+    );
+    expect(() => evaluateExpression({ $sortArray: [1] })).toThrow(/\$sortArray requires an object argument/);
+  });
+
+  test('$maxN and $minN return the largest or smallest n values', () => {
+    expect(evaluateExpression({ $maxN: { n: 2, input: ['Christian Bale', 'Heath Ledger', 'Aaron Eckhart', 'Michael Caine'] } })).toEqual([
+      'Michael Caine',
+      'Heath Ledger',
+    ]);
+    expect(evaluateExpression({ $minN: { n: 2, input: [5, 1, 3, 2] } })).toEqual([1, 2]);
+    expect(evaluateExpression({ $maxN: { n: 3, input: [20, 'x', 5] } })).toEqual(['x', 20, 5]);
+    expect(evaluateExpression({ $minN: { n: 3, input: [20, 'x', 5] } })).toEqual([5, 20, 'x']);
+    // null values are filtered out; fewer than n elements returns all of them.
+    expect(evaluateExpression({ $maxN: { n: 5, input: [2, null, 1] } })).toEqual([2, 1]);
+    expect(evaluateExpression({ $maxN: { n: 2, input: [] } })).toEqual([]);
+    expect(evaluateExpression({ $maxN: { n: 1, input: null } })).toBeNull();
+    expect(evaluateExpression({ $minN: { n: 1, input: '$missing' } })).toBeNull();
+    expect(() => evaluateExpression({ $maxN: { n: 0, input: [1] } })).toThrow(/requires n to be a positive integer/);
+    expect(() => evaluateExpression({ $maxN: { n: 1.5, input: [1] } })).toThrow(/requires n to be a positive integer/);
+    expect(() => evaluateExpression({ $maxN: { n: 1, input: 5 } })).toThrow(/requires an array input/);
+    expect(() => evaluateExpression({ $maxN: { input: [1] } })).toThrow(/requires n and input fields/);
+    expect(() => evaluateExpression({ $minN: [1] })).toThrow(/\$minN requires an object argument/);
+  });
+
   test('$regexMatch', () => {
     expect(evaluateExpression({ $regexMatch: { input: 'abc', regex: 'b' } })).toBe(true);
     expect(evaluateExpression({ $regexMatch: { input: 'ABC', regex: 'abc', options: 'i' } })).toBe(true);

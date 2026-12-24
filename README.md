@@ -420,11 +420,20 @@ posts.aggregate([{ $project: { tag: { $regexFind: { input: '$body', regex: '#(\\
 
 #### Array
 
-`$size`, `$arrayElemAt`, `$filter`, `$map`, `$reduce`, `$isArray`, `$first`, `$last`, `$slice`, `$concatArrays`
+`$size`, `$arrayElemAt`, `$filter`, `$map`, `$reduce`, `$isArray`, `$first`, `$last`, `$slice`, `$concatArrays`, `$range`, `$zip`, `$sortArray`, `$maxN`, `$minN`
 
 ```javascript
 // Products with more than 5 tags
 products.find({ $expr: { $gt: [{ $size: '$tags' }, 5] } });
+
+// Rest stops every 25 miles of a bike trip
+distances.aggregate([{ $project: { city: 1, stops: { $range: [0, '$distance', 25] } } }]);
+
+// Sort an array of embedded documents by a field (BSON type order)
+engineers.aggregate([{ $project: { team: { $sortArray: { input: '$team', sortBy: { age: -1 } } } } }]);
+
+// Top scores in descending order; $minN returns the smallest n in ascending order
+players.aggregate([{ $project: { top: { $maxN: { n: 3, input: '$scores' } } } }]);
 ```
 
 #### Set
@@ -1066,7 +1075,7 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 75   | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 80   | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
 | Bundle size (gzipped) | ✅ ~13KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 

@@ -1,4 +1,4 @@
-import { deepEqual, objValueResolve } from './object.js';
+import { deepEqual, objValueResolve, sortDocuments } from './object.js';
 import { typeOf } from './typeOf.js';
 import { bsonCompare } from './compare.js';
 
@@ -601,6 +601,80 @@ const handleArrayOperators = (op, expr, ctx) => {
     if (values.some((v) => typeOf(v) !== 'array'))
       throw new Error(`[expressions] $concatArrays only supports array operands`);
     return { result: [].concat(...values) };
+  }
+
+  if (op === '$range') {
+    const args = expr[op];
+    if (typeOf(args) !== 'array' || args.length < 2 || args.length > 3)
+      throw new Error(`[expressions] $range requires an array of 2 or 3 operands`);
+    const start = evaluateOperand(args[0], ctx);
+    const end = evaluateOperand(args[1], ctx);
+    const step = args.length > 2 ? evaluateOperand(args[2], ctx) : 1;
+    if (!Number.isInteger(start) || !Number.isInteger(end))
+      throw new Error(`[expressions] $range requires integer start and end arguments`);
+    if (!Number.isInteger(step) || step === 0) throw new Error(`[expressions] $range requires a non-zero integer step`);
+    const result = [];
+    for (let i = start; step > 0 ? i < end : i > end; i += step) result.push(i);
+    return { result };
+  }
+
+  if (op === '$zip') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object') throw new Error(`[expressions] $zip requires an object argument`);
+    if (typeOf(spec.inputs) !== 'array') throw new Error(`[expressions] $zip requires an inputs array`);
+    if (spec.useLongestLength !== undefined && typeOf(spec.useLongestLength) !== 'boolean')
+      throw new Error(`[expressions] $zip requires useLongestLength to be a boolean`);
+    if (spec.defaults !== undefined && spec.useLongestLength !== true)
+      throw new Error(`[expressions] $zip requires useLongestLength: true to use defaults`);
+    const arrays = spec.inputs.map((a) => evaluateOperand(a, ctx));
+    if (arrays.some((v) => v == null)) return { result: null };
+    if (arrays.some((v) => typeOf(v) !== 'array')) throw new Error(`[expressions] $zip only supports array inputs`);
+    if (arrays.length === 0) return { result: [] };
+    const outLength =
+      spec.useLongestLength === true ? Math.max(...arrays.map((a) => a.length)) : Math.min(...arrays.map((a) => a.length));
+    let defaults = null;
+    if (spec.defaults !== undefined) {
+      defaults = evaluateOperand(spec.defaults, ctx);
+      if (typeOf(defaults) !== 'array' || (defaults.length > 0 && defaults.length !== arrays.length))
+        throw new Error(`[expressions] $zip defaults must be an array with one default per input`);
+    }
+    const result = [];
+    for (let i = 0; i < outLength; i++) {
+      result.push(arrays.map((arr, j) => (i < arr.length ? arr[i] : defaults && defaults.length > 0 ? defaults[j] : null)));
+    }
+    return { result };
+  }
+
+  if (op === '$sortArray') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object') throw new Error(`[expressions] $sortArray requires an object argument`);
+    if (spec.input === undefined || spec.sortBy === undefined)
+      throw new Error(`[expressions] $sortArray requires input and sortBy fields`);
+    const arr = evaluateOperand(spec.input, ctx);
+    if (arr == null) return { result: null };
+    if (typeOf(arr) !== 'array') throw new Error(`[expressions] $sortArray requires an array input`);
+    if (spec.sortBy !== 1 && spec.sortBy !== -1 && typeOf(spec.sortBy) !== 'object')
+      throw new Error(`[expressions] $sortArray requires sortBy to be 1, -1 or a sort specification`);
+    if (spec.sortBy === 1 || spec.sortBy === -1) {
+      const dir = spec.sortBy;
+      return { result: arr.slice().sort((a, b) => bsonCompare(a, b) * dir) };
+    }
+    return { result: sortDocuments(arr, spec.sortBy) };
+  }
+
+  if (op === '$maxN' || op === '$minN') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object') throw new Error(`[expressions] ${op} requires an object argument`);
+    if (spec.n === undefined || spec.input === undefined)
+      throw new Error(`[expressions] ${op} requires n and input fields`);
+    const n = evaluateOperand(spec.n, ctx);
+    if (!Number.isInteger(n) || n < 1) throw new Error(`[expressions] ${op} requires n to be a positive integer`);
+    const arr = evaluateOperand(spec.input, ctx);
+    if (arr == null) return { result: null };
+    if (typeOf(arr) !== 'array') throw new Error(`[expressions] ${op} requires an array input`);
+    const values = arr.filter((v) => v != null).sort((a, b) => bsonCompare(a, b));
+    if (op === '$maxN') return { result: values.slice(-n).reverse() };
+    return { result: values.slice(0, n) };
   }
 
   return undefined;
