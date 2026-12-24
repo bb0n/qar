@@ -46,8 +46,8 @@ export type QueryOperators<T = any> = {
   $nin?: T[];
   /** Existence operator for matching documents that have (or do not have) the specified field. */
   $exists?: boolean;
-  /** Regular expression operator for matching string values against a regular expression. */
-  $regex?: string | RegExp;
+  /** Regular expression operator for matching string values against a regular expression. String patterns only (a RegExp object is not accepted at runtime); flags go in $options. */
+  $regex?: string;
   /** Options for the regular expression operator, such as 'i' for case-insensitive matching. */
   $options?: string;
   /** Size operator for matching arrays with a specific number of elements. */
