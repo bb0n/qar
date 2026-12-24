@@ -642,6 +642,130 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $indexOfCP: ['abcabc', 'b', 0, 0] })).toBe(-1);
   });
 
+  test('$replaceAll replaces every occurrence and propagates nullish arguments', () => {
+    expect(evaluateExpression({ $replaceAll: { input: 'abc->defg->hij', find: '->', replacement: '.' } })).toBe('abc.defg.hij');
+    expect(evaluateExpression({ $replaceAll: { input: '..', find: '.', replacement: 'abc' } })).toBe('abcabc');
+    expect(evaluateExpression({ $replaceAll: { input: 'abcd', find: 'xyz', replacement: 'y' } })).toBe('abcd');
+    // Empty find matches at every position, as in MongoDB.
+    expect(evaluateExpression({ $replaceAll: { input: '..', find: '', replacement: 'abc' } })).toBe('abc.abc.abc');
+    expect(evaluateExpression({ $replaceAll: { input: '', find: '', replacement: 'abc' } })).toBe('abc');
+    expect(evaluateExpression({ $replaceAll: { input: null, find: 'a', replacement: 'b' } })).toBeNull();
+    expect(evaluateExpression({ $replaceAll: { input: 'a', find: null, replacement: 'b' } })).toBeNull();
+    expect(evaluateExpression({ $replaceAll: { input: 'a', find: 'a', replacement: null } })).toBeNull();
+    expect(evaluateExpression({ $replaceAll: { input: '$missing', find: 'a', replacement: 'b' } })).toBeNull();
+    expect(() => evaluateExpression({ $replaceAll: { input: 1, find: 'a', replacement: 'b' } })).toThrow(
+      /\$replaceAll requires string arguments/,
+    );
+    expect(() => evaluateExpression({ $replaceAll: { input: 'a', find: 1, replacement: 'b' } })).toThrow(
+      /\$replaceAll requires string arguments/,
+    );
+    expect(() => evaluateExpression({ $replaceAll: { input: 'a', find: 'a' } })).toThrow(
+      /\$replaceAll requires input, find and replacement fields/,
+    );
+    expect(() => evaluateExpression({ $replaceAll: { input: 'a', find: 'a', replacement: 1 } })).toThrow(
+      /\$replaceAll requires string arguments/,
+    );
+    expect(() => evaluateExpression({ $replaceAll: ['a', 'b', 'c'] })).toThrow(/\$replaceAll requires an object argument/);
+  });
+
+  test('$strLenBytes counts UTF-8 bytes', () => {
+    expect(evaluateExpression({ $strLenBytes: 'abcde' })).toBe(5);
+    expect(evaluateExpression({ $strLenBytes: 'é' })).toBe(2);
+    expect(evaluateExpression({ $strLenBytes: '€' })).toBe(3);
+    expect(evaluateExpression({ $strLenBytes: '🐸' })).toBe(4);
+    expect(() => evaluateExpression({ $strLenBytes: 5 })).toThrow(/\$strLenBytes requires a string argument/);
+    expect(() => evaluateExpression({ $strLenBytes: null })).toThrow(/\$strLenBytes requires a string argument/);
+  });
+
+  test('$indexOfBytes returns UTF-8 byte indexes', () => {
+    expect(evaluateExpression({ $indexOfBytes: ['cafeteria', 'e'] })).toBe(3);
+    expect(evaluateExpression({ $indexOfBytes: ['cafétéria', 'é'] })).toBe(3);
+    expect(evaluateExpression({ $indexOfBytes: ['cafétéria', 'e'] })).toBe(-1);
+    expect(evaluateExpression({ $indexOfBytes: ['cafétéria', 't'] })).toBe(5);
+    expect(evaluateExpression({ $indexOfBytes: ['aéb', 'b'] })).toBe(3);
+    expect(evaluateExpression({ $indexOfBytes: ['fóofoo', 'foo'] })).toBe(4);
+    expect(evaluateExpression({ $indexOfBytes: ['foo.bar.fi', '.', 5] })).toBe(7);
+    expect(evaluateExpression({ $indexOfBytes: [null, 'foo'] })).toBeNull();
+    expect(evaluateExpression({ $indexOfBytes: ['$missing', 'foo'] })).toBeNull();
+    expect(() => evaluateExpression({ $indexOfBytes: [1, 'a'] })).toThrow(/\$indexOfBytes requires a string argument/);
+    expect(() => evaluateExpression({ $indexOfBytes: ['a', 1] })).toThrow(/\$indexOfBytes requires a string argument/);
+    expect(() => evaluateExpression({ $indexOfBytes: ['a', null] })).toThrow(/\$indexOfBytes requires a string argument/);
+    expect(() => evaluateExpression({ $indexOfBytes: ['a'] })).toThrow(/requires an array of 2 to 4 operands/);
+    expect(() => evaluateExpression({ $indexOfBytes: ['a', 'b', 'c', 'd', 'e'] })).toThrow(/requires an array of 2 to 4 operands/);
+    expect(() => evaluateExpression({ $indexOfBytes: ['a', 'b', 1.5] })).toThrow(/\$indexOfBytes requires an integer start index/);
+    expect(() => evaluateExpression({ $indexOfBytes: ['a', 'b', 0, 2.5] })).toThrow(/\$indexOfBytes requires an integer end index/);
+  });
+
+  test('$indexOfBytes start and end follow the MongoDB range rules', () => {
+    expect(evaluateExpression({ $indexOfBytes: ['vanilla', 'll', 0, 2] })).toBe(-1);
+    expect(evaluateExpression({ $indexOfBytes: ['vanilla', 'll', -1] })).toBe(-1);
+    expect(evaluateExpression({ $indexOfBytes: ['vanilla', 'll', 12] })).toBe(-1);
+    expect(evaluateExpression({ $indexOfBytes: ['vanilla', 'll', 5, 2] })).toBe(-1);
+    expect(evaluateExpression({ $indexOfBytes: ['vanilla', 'nilla', 3] })).toBe(-1);
+    expect(evaluateExpression({ $indexOfBytes: ['vanilla', 'nilla', 2] })).toBe(2);
+    expect(evaluateExpression({ $indexOfBytes: ['vanilla', 'a', 0, 3] })).toBe(1);
+  });
+
+  test('$regexFind returns the first match with code point index and captures', () => {
+    expect(evaluateExpression({ $regexFind: { input: 'Carol', regex: /(C(ar)*)ol/ } })).toEqual({
+      match: 'Carol',
+      idx: 0,
+      captures: ['Car', 'ar'],
+    });
+    expect(evaluateExpression({ $regexFind: { input: 'Colleen', regex: /(C(ar)*)ol/ } })).toEqual({
+      match: 'Col',
+      idx: 0,
+      captures: ['C', null],
+    });
+    expect(evaluateExpression({ $regexFind: { input: 'Carol', regex: /xyz/ } })).toBeNull();
+    expect(evaluateExpression({ $regexFind: { input: 'Single LINE', regex: 'line', options: 'i' } })).toEqual({
+      match: 'LINE',
+      idx: 7,
+      captures: [],
+    });
+    expect(evaluateExpression({ $regexFind: { input: 'Single LINE', regex: /line/i } })).toEqual({
+      match: 'LINE',
+      idx: 7,
+      captures: [],
+    });
+    expect(evaluateExpression({ $regexFind: { input: 'Single LINE', regex: '/line/i' } })).toEqual({
+      match: 'LINE',
+      idx: 7,
+      captures: [],
+    });
+    expect(evaluateExpression({ $regexFind: { input: 'First lines\nsecond line', regex: '/^second/', options: 'm' } })).toEqual({
+      match: 'second',
+      idx: 12,
+      captures: [],
+    });
+    // idx counts code points, not UTF-16 units or bytes.
+    expect(evaluateExpression({ $regexFind: { input: 'métier work vocation', regex: /tier/ } }).idx).toBe(2);
+    expect(evaluateExpression({ $regexFind: { input: null, regex: 'x' } })).toBeNull();
+    expect(evaluateExpression({ $regexFind: { input: '$missing', regex: 'x' } })).toBeNull();
+    expect(() => evaluateExpression({ $regexFind: { input: 1, regex: 'x' } })).toThrow(/\$regexFind requires a string input/);
+    expect(() => evaluateExpression({ $regexFind: { input: 'a', regex: 1 } })).toThrow(
+      /\$regexFind requires a string or regex pattern/,
+    );
+    expect(() => evaluateExpression({ $regexFind: { input: 'a', regex: /x/i, options: 'i' } })).toThrow(
+      /options cannot be specified in both/,
+    );
+    expect(() => evaluateExpression({ $regexFind: { input: 'a', regex: '/x/i', options: 'i' } })).toThrow(
+      /options cannot be specified in both/,
+    );
+    // A leading slash without a closing one is treated as a plain pattern.
+    expect(evaluateExpression({ $regexFind: { input: '/abc/', regex: '/abc' } }).idx).toBe(0);
+    expect(() => evaluateExpression({ $regexFind: ['a', 'x'] })).toThrow(/\$regexFind requires an object argument/);
+    expect(() => evaluateExpression({ $regexFind: { input: 'a' } })).toThrow(
+      /\$regexFind requires a string or regex pattern/,
+    );
+  });
+
+  test('$regexFind clones the pattern, so g-flags stay stateless between calls', () => {
+    const gre = /a/g;
+    expect(evaluateExpression({ $regexFind: { input: 'banana', regex: gre } }).idx).toBe(1);
+    expect(evaluateExpression({ $regexFind: { input: 'banana', regex: gre } }).idx).toBe(1);
+  });
+
   test('$in non-array second operand and comparison operand count throw', () => {
     expect(() => evaluateExpression({ $in: [1, 'x'] })).toThrow(/array as the second argument/);
     expect(() => evaluateExpression({ $eq: [1, 1, 1] })).toThrow(/exactly 2 operands/);

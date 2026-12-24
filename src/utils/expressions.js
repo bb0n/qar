@@ -19,6 +19,18 @@ const parseDate = (value) => {
   return new Date(value);
 };
 
+const utf8Bytes = (str) => {
+  const bytes = [];
+  for (const ch of str) {
+    const cp = ch.codePointAt(0);
+    if (cp < 0x80) bytes.push(cp);
+    else if (cp < 0x800) bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+    else if (cp < 0x10000) bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    else bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+  }
+  return bytes;
+};
+
 const localScope = (ctx, extraVars) => {
   const localCtx = Object.assign({}, ctx);
   localCtx.__vars = Object.assign({}, ctx && ctx.__vars ? ctx.__vars : {}, extraVars);
@@ -354,6 +366,12 @@ const handleStringOperators = (op, expr, ctx) => {
     return { result: Array.from(val).length };
   }
 
+  if (op === '$strLenBytes') {
+    const val = evaluateOperand(expr[op], ctx);
+    if (typeOf(val) !== 'string') throw new Error(`[expressions] $strLenBytes requires a string argument`);
+    return { result: utf8Bytes(val).length };
+  }
+
   if (op === '$indexOfCP') {
     const args = expr[op];
     if (typeOf(args) !== 'array' || args.length < MIN_OPERAND_COUNT || args.length > 4)
@@ -364,6 +382,34 @@ const handleStringOperators = (op, expr, ctx) => {
     const end = args.length > 3 ? Number(evaluateOperand(args[3], ctx)) : undefined;
     const bounded = end === undefined ? sourceString : sourceString.slice(0, Math.max(0, end));
     return { result: bounded.indexOf(substring, start) };
+  }
+
+  if (op === '$indexOfBytes') {
+    const args = expr[op];
+    if (typeOf(args) !== 'array' || args.length < MIN_OPERAND_COUNT || args.length > 4)
+      throw new Error(`[expressions] $indexOfBytes requires an array of 2 to 4 operands`);
+    const sourceString = evaluateOperand(args[0], ctx);
+    if (sourceString == null) return { result: null };
+    if (typeOf(sourceString) !== 'string') throw new Error(`[expressions] $indexOfBytes requires a string argument`);
+    const substring = evaluateOperand(args[1], ctx);
+    if (typeOf(substring) !== 'string') throw new Error(`[expressions] $indexOfBytes requires a string argument`);
+    const source = utf8Bytes(sourceString);
+    const sub = utf8Bytes(substring);
+    let start = 0;
+    let end = source.length;
+    if (args.length > 2) {
+      start = evaluateOperand(args[2], ctx);
+      if (!Number.isInteger(start)) throw new Error(`[expressions] $indexOfBytes requires an integer start index`);
+      if (args.length > 3) {
+        end = evaluateOperand(args[3], ctx);
+        if (!Number.isInteger(end)) throw new Error(`[expressions] $indexOfBytes requires an integer end index`);
+      }
+    }
+    if (start < 0 || start > end) return { result: -1 };
+    for (let i = start; i + sub.length <= end; i++) {
+      if (sub.every((b, j) => source[i + j] === b)) return { result: i };
+    }
+    return { result: -1 };
   }
 
   if (op === '$split') {
@@ -378,6 +424,29 @@ const handleStringOperators = (op, expr, ctx) => {
     return { result: String(sourceString).split(delim) };
   }
 
+  if (op === '$replaceAll') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object') throw new Error(`[expressions] $replaceAll requires an object argument`);
+    if (spec.input === undefined || spec.find === undefined || spec.replacement === undefined)
+      throw new Error(`[expressions] $replaceAll requires input, find and replacement fields`);
+    const input = evaluateOperand(spec.input, ctx);
+    const find = evaluateOperand(spec.find, ctx);
+    const replacement = evaluateOperand(spec.replacement, ctx);
+    if (input != null && typeOf(input) !== 'string')
+      throw new Error(`[expressions] $replaceAll requires string arguments`);
+    if (find != null && typeOf(find) !== 'string')
+      throw new Error(`[expressions] $replaceAll requires string arguments`);
+    if (replacement != null && typeOf(replacement) !== 'string')
+      throw new Error(`[expressions] $replaceAll requires string arguments`);
+    if (input == null || find == null || replacement == null) return { result: null };
+    // Empty find matches at every position, as in MongoDB: ".." with "abc" -> "abc.abc.abc".
+    if (find === '') {
+      const chars = Array.from(input);
+      return { result: chars.length === 0 ? replacement : replacement + chars.join(replacement) + replacement };
+    }
+    return { result: input.split(find).join(replacement) };
+  }
+
   if (op === '$regexMatch') {
     const spec = expr[op];
     if (typeOf(spec) !== 'object') throw new Error(`[expressions] $regexMatch requires an object argument`);
@@ -386,6 +455,49 @@ const handleStringOperators = (op, expr, ctx) => {
     const options = spec.options !== undefined ? String(evaluateOperand(spec.options, ctx)) : undefined;
     const pattern = spec.regex instanceof RegExp ? spec.regex : new RegExp(evaluateOperand(spec.regex, ctx), options);
     return { result: pattern.test(input) };
+  }
+
+  if (op === '$regexFind') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object') throw new Error(`[expressions] $regexFind requires an object argument`);
+    const input = evaluateOperand(spec.input, ctx);
+    if (input == null) return { result: null };
+    if (typeOf(input) !== 'string') throw new Error(`[expressions] $regexFind requires a string input`);
+    const options = spec.options !== undefined ? String(evaluateOperand(spec.options, ctx)) : undefined;
+    let pattern;
+    if (spec.regex instanceof RegExp) {
+      if (options !== undefined)
+        throw new Error(`[expressions] $regexFind options cannot be specified in both the regex and the options field`);
+      pattern = spec.regex;
+    } else {
+      const regexOperand = evaluateOperand(spec.regex, ctx);
+      if (typeOf(regexOperand) !== 'string')
+        throw new Error(`[expressions] $regexFind requires a string or regex pattern`);
+      if (regexOperand.startsWith('/') && regexOperand.lastIndexOf('/') > 0) {
+        const lastSlash = regexOperand.lastIndexOf('/');
+        const source = regexOperand.slice(1, lastSlash);
+        const inlineFlags = regexOperand.slice(lastSlash + 1);
+        if (inlineFlags === '') {
+          pattern = new RegExp(source, options);
+        } else {
+          if (options !== undefined)
+            throw new Error(`[expressions] $regexFind options cannot be specified in both the regex and the options field`);
+          pattern = new RegExp(source, inlineFlags);
+        }
+      } else {
+        pattern = new RegExp(regexOperand, options);
+      }
+    }
+    // Fresh clone: exec on a regex with g/y flags mutates lastIndex; the caller's pattern must stay stateless.
+    const match = new RegExp(pattern.source, pattern.flags).exec(input);
+    if (!match) return { result: null };
+    return {
+      result: {
+        match: match[0],
+        idx: Array.from(input.slice(0, match.index)).length,
+        captures: match.slice(1).map((c) => (c === undefined ? null : c)),
+      },
+    };
   }
 
   return undefined;

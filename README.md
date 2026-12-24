@@ -400,13 +400,22 @@ products.find({ $expr: { $gte: [{ $sqrt: '$area' }, 5] } });
 
 #### String
 
-`$concat`, `$toLower`, `$toUpper`, `$substr`, `$substrCP`, `$strLenCP`, `$indexOfCP`, `$split`, `$trim`, `$ltrim`, `$rtrim`, `$regexMatch`
+`$concat`, `$toLower`, `$toUpper`, `$substr`, `$substrCP`, `$strLenCP`, `$indexOfCP`, `$split`, `$trim`, `$ltrim`, `$rtrim`, `$regexMatch`, `$replaceAll`, `$strLenBytes`, `$indexOfBytes`, `$regexFind`
 
 ```javascript
 // Concatenate fields
 users.find({
   $expr: { $eq: [{ $concat: ['$firstName', ' ', '$lastName'] }, 'John Doe'] },
 });
+
+// Normalize phone numbers
+users.aggregate([{ $project: { phone: { $replaceAll: { input: '$phone', find: ' ', replacement: '' } } } }]);
+
+// Byte-oriented variants: $strLenBytes counts UTF-8 bytes, $indexOfBytes returns a byte index
+posts.aggregate([{ $project: { bytes: { $strLenBytes: '$title' } } }]);
+
+// First regex match as { match, idx, captures } — idx is a code point index, null when nothing matches
+posts.aggregate([{ $project: { tag: { $regexFind: { input: '$body', regex: '#(\\w+)' } } } }]);
 ```
 
 #### Array
@@ -1057,9 +1066,9 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 64   | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 75   | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
-| Bundle size (gzipped) | ✅ ~12KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
+| Bundle size (gzipped) | ✅ ~13KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 
 Bundle sizes are measured the same way for every library: a full, minified ESM bundle built with esbuild and gzipped at level 9. For mingo this includes its complete default operator context; tree-shaking a custom context can reduce it.
 
