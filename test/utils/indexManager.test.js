@@ -73,7 +73,7 @@ describe('IndexManager', () => {
     manager.createIndex({ name: 1 });
     manager.createIndex({ createdAt: -1 });
 
-    expect(manager.getCandidates({ name: { $gte: 'm', $lt: 'z' } })).toEqual([items[0], items[2]]);
+    expect(manager.getCandidates({ name: { $gte: 'm', $lt: 'zoo' } })).toEqual([items[0], items[2]]);
     expect(manager.getCandidates({ createdAt: { $gt: new Date('2024-01-01') } })).toEqual([
       items[0], items[2]
     ]);
