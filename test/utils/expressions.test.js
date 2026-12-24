@@ -361,6 +361,86 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $abs: 'x' })).toThrow(/\$abs requires a numeric argument/);
   });
 
+  test('$floor, $ceil, $exp, $sqrt and $ln', () => {
+    expect(evaluateExpression({ $floor: 1.5 })).toBe(1);
+    expect(evaluateExpression({ $floor: [1.5] })).toBe(1);
+    expect(evaluateExpression({ $floor: -1.5 })).toBe(-2);
+    expect(evaluateExpression({ $ceil: -1.5 })).toBe(-1);
+    expect(evaluateExpression({ $floor: null })).toBeNull();
+    expect(evaluateExpression({ $ceil: '$missing' }, {})).toBeNull();
+    expect(evaluateExpression({ $exp: 0 })).toBe(1);
+    expect(evaluateExpression({ $exp: null })).toBeNull();
+    expect(evaluateExpression({ $sqrt: 4 })).toBe(2);
+    expect(evaluateExpression({ $sqrt: NaN })).toBeNaN();
+    expect(evaluateExpression({ $sqrt: '$missing' }, {})).toBeNull();
+    expect(evaluateExpression({ $ln: Math.E })).toBeCloseTo(1);
+    expect(evaluateExpression({ $ln: null })).toBeNull();
+    expect(() => evaluateExpression({ $floor: 'x' })).toThrow(/\$floor only supports numeric types, not string/);
+    expect(() => evaluateExpression({ $floor: [1, 2] })).toThrow(/\$floor requires exactly 1 operand/);
+    expect(() => evaluateExpression({ $ceil: [1, 2] })).toThrow(/\$ceil requires exactly 1 operand/);
+    expect(() => evaluateExpression({ $sqrt: -1 })).toThrow(/\$sqrt's argument must be greater than or equal to 0, but is -1/);
+    expect(() => evaluateExpression({ $ln: 0 })).toThrow(/\$ln's argument must be a positive number, but is 0/);
+  });
+
+  test('$pow follows the MongoDB numeric rules', () => {
+    expect(evaluateExpression({ $pow: [5, 0] })).toBe(1);
+    expect(evaluateExpression({ $pow: [5, 2] })).toBe(25);
+    expect(evaluateExpression({ $pow: [5, -2] })).toBe(0.04);
+    expect(evaluateExpression({ $pow: [-5, 0.5] })).toBeNaN();
+    expect(evaluateExpression({ $pow: [NaN, 0] })).toBeNaN();
+    expect(evaluateExpression({ $pow: [null, 2] })).toBeNull();
+    expect(evaluateExpression({ $pow: ['$missing', 2] }, {})).toBeNull();
+    expect(() => evaluateExpression({ $pow: [0, -1] })).toThrow(/\$pow cannot raise 0 to a negative exponent/);
+    expect(() => evaluateExpression({ $pow: ['x', 2] })).toThrow(/\$pow only supports numeric types, not string/);
+    expect(() => evaluateExpression({ $pow: [1] })).toThrow(/\$pow requires an array of exactly 2 operands/);
+  });
+
+  test('$log requires positive numbers and returns the logarithm in the given base', () => {
+    expect(evaluateExpression({ $log: [8, 2] })).toBe(3);
+    expect(evaluateExpression({ $log: [NaN, 2] })).toBeNaN();
+    expect(evaluateExpression({ $log: [null, 2] })).toBeNull();
+    expect(evaluateExpression({ $log: ['$missing', 2] }, {})).toBeNull();
+    expect(() => evaluateExpression({ $log: [0, 2] })).toThrow(/\$log's argument must be a positive number, but is 0/);
+    expect(() => evaluateExpression({ $log: [8, 0] })).toThrow(/\$log's base must be a positive number, but is 0/);
+    expect(() => evaluateExpression({ $log: ['x', 2] })).toThrow(/\$log only supports numeric types, not string/);
+    expect(() => evaluateExpression({ $log: [8] })).toThrow(/\$log requires an array of exactly 2 operands/);
+  });
+
+  test('$round rounds half to even and supports negative places', () => {
+    expect(evaluateExpression({ $round: [10.5] })).toBe(10);
+    expect(evaluateExpression({ $round: [11.5] })).toBe(12);
+    expect(evaluateExpression({ $round: [12.5] })).toBe(12);
+    expect(evaluateExpression({ $round: [13.5] })).toBe(14);
+    expect(evaluateExpression({ $round: [1234.5678, 2] })).toBe(1234.57);
+    expect(evaluateExpression({ $round: [1234.5678, -2] })).toBe(1200);
+    expect(evaluateExpression({ $round: [1234.5678, -4] })).toBe(0);
+    expect(evaluateExpression({ $round: [19.25, 1] })).toBe(19.2);
+    expect(evaluateExpression({ $round: [-45.39, -1] })).toBe(-50);
+    expect(evaluateExpression({ $round: [1.6] })).toBe(2);
+    expect(evaluateExpression({ $round: [1.4] })).toBe(1);
+    expect(evaluateExpression({ $round: [NaN, 1] })).toBeNaN();
+    expect(evaluateExpression({ $round: [Infinity, 1] })).toBe(Infinity);
+    expect(evaluateExpression({ $round: [null, 1] })).toBeNull();
+    expect(evaluateExpression({ $round: 1.5 })).toBe(2);
+    expect(() => evaluateExpression({ $round: ['x'] })).toThrow(/\$round only supports numeric types, not string/);
+    expect(() => evaluateExpression({ $round: [1.5, 1.5] })).toThrow(/\$round's second argument must resolve to an integer between -20 and 100/);
+    expect(() => evaluateExpression({ $round: [1.5, 150] })).toThrow(/between -20 and 100/);
+    expect(() => evaluateExpression({ $round: [] })).toThrow(/\$round requires 1 or 2 operands/);
+    expect(() => evaluateExpression({ $round: [1, 2, 3] })).toThrow(/\$round requires 1 or 2 operands/);
+  });
+
+  test('$trunc truncates toward zero and supports negative places', () => {
+    expect(evaluateExpression({ $trunc: 1.9 })).toBe(1);
+    expect(evaluateExpression({ $trunc: -1.9 })).toBe(-1);
+    expect(evaluateExpression({ $trunc: [1234.5678, 2] })).toBe(1234.56);
+    expect(evaluateExpression({ $trunc: [-45.39, 1] })).toBe(-45.3);
+    expect(evaluateExpression({ $trunc: [1234.5678, -2] })).toBe(1200);
+    expect(evaluateExpression({ $trunc: [NaN, 1] })).toBeNaN();
+    expect(evaluateExpression({ $trunc: [null, 1] })).toBeNull();
+    expect(() => evaluateExpression({ $trunc: ['x'] })).toThrow(/\$trunc only supports numeric types, not string/);
+    expect(() => evaluateExpression({ $trunc: [1.5, 'x'] })).toThrow(/\$trunc's second argument must resolve to an integer between -20 and 100/);
+  });
+
   test('$add and $subtract date arithmetic', () => {
     const d = new Date('2020-01-01T00:00:00Z');
     expect(evaluateExpression({ $add: [d, 86400000] })).toEqual(new Date('2020-01-02T00:00:00Z'));

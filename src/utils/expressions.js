@@ -137,11 +137,99 @@ const handleArithmetic = (op, expr, ctx) => {
 };
 
 const handleMathExtras = (op, expr, ctx) => {
+  const numericOperand = (op, value) => {
+    if (typeOf(value) !== 'number')
+      throw new Error(`[expressions] ${op} only supports numeric types, not ${typeOf(value)}`);
+    return value;
+  };
+
   if (op === '$abs') {
     const value = evaluateOperand(expr[op], ctx);
     if (value == null) return { result: null };
     if (typeOf(value) !== 'number') throw new Error(`[expressions] $abs requires a numeric argument`);
     return { result: Math.abs(value) };
+  }
+
+  if (op === '$floor' || op === '$ceil') {
+    const operands = typeOf(expr[op]) === 'array' ? expr[op] : [expr[op]];
+    if (operands.length !== 1) throw new Error(`[expressions] ${op} requires exactly 1 operand`);
+    const value = evaluateOperand(operands[0], ctx);
+    if (value == null) return { result: null };
+    numericOperand(op, value);
+    return { result: op === '$floor' ? Math.floor(value) : Math.ceil(value) };
+  }
+
+  if (op === '$exp') {
+    const value = evaluateOperand(expr[op], ctx);
+    if (value == null) return { result: null };
+    return { result: Math.exp(numericOperand('$exp', value)) };
+  }
+
+  if (op === '$sqrt') {
+    const value = evaluateOperand(expr[op], ctx);
+    if (value == null) return { result: null };
+    numericOperand('$sqrt', value);
+    if (value < 0) throw new Error(`[expressions] $sqrt's argument must be greater than or equal to 0, but is ${value}`);
+    return { result: Math.sqrt(value) };
+  }
+
+  if (op === '$ln') {
+    const value = evaluateOperand(expr[op], ctx);
+    if (value == null) return { result: null };
+    numericOperand('$ln', value);
+    if (value <= 0) throw new Error(`[expressions] $ln's argument must be a positive number, but is ${value}`);
+    return { result: Math.log(value) };
+  }
+
+  if (op === '$pow') {
+    const operands = expr[op];
+    if (typeOf(operands) !== 'array' || operands.length !== 2)
+      throw new Error(`[expressions] $pow requires an array of exactly 2 operands`);
+    const [base, exponent] = operands.map((operand) => evaluateOperand(operand, ctx));
+    if (base == null || exponent == null) return { result: null };
+    numericOperand('$pow', base);
+    numericOperand('$pow', exponent);
+    if (Number.isNaN(base) || Number.isNaN(exponent)) return { result: NaN };
+    if (base === 0 && exponent < 0) throw new Error(`[expressions] $pow cannot raise 0 to a negative exponent`);
+    return { result: Math.pow(base, exponent) };
+  }
+
+  if (op === '$log') {
+    const operands = expr[op];
+    if (typeOf(operands) !== 'array' || operands.length !== 2)
+      throw new Error(`[expressions] $log requires an array of exactly 2 operands`);
+    const [value, base] = operands.map((operand) => evaluateOperand(operand, ctx));
+    if (value == null || base == null) return { result: null };
+    numericOperand('$log', value);
+    numericOperand('$log', base);
+    if (value <= 0) throw new Error(`[expressions] $log's argument must be a positive number, but is ${value}`);
+    if (base <= 0) throw new Error(`[expressions] $log's base must be a positive number, but is ${base}`);
+    return { result: Math.log(value) / Math.log(base) };
+  }
+
+  if (op === '$round' || op === '$trunc') {
+    const operands = typeOf(expr[op]) === 'array' ? expr[op] : [expr[op]];
+    if (operands.length < 1 || operands.length > 2)
+      throw new Error(`[expressions] ${op} requires 1 or 2 operands`);
+    const value = evaluateOperand(operands[0], ctx);
+    if (value == null) return { result: null };
+    numericOperand(op, value);
+    let place = 0;
+    if (operands.length === 2) {
+      place = evaluateOperand(operands[1], ctx);
+      if (typeOf(place) !== 'number' || !Number.isInteger(place) || place <= -20 || place >= 100)
+        throw new Error(`[expressions] ${op}'s second argument must resolve to an integer between -20 and 100`);
+    }
+    if (Number.isNaN(value)) return { result: NaN };
+    const scale = 10 ** place;
+    const x = value * scale;
+    if (op === '$round') {
+      const floor = Math.floor(x);
+      const diff = x - floor;
+      const rounded = diff > 0.5 ? floor + 1 : diff < 0.5 ? floor : floor % 2 === 0 ? floor : floor + 1;
+      return { result: rounded / scale };
+    }
+    return { result: Math.trunc(x) / scale };
   }
 
   return undefined;

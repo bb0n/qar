@@ -383,13 +383,19 @@ products.find({ $expr: { $lt: ['$price', '$msrp'] } });
 
 #### Arithmetic
 
-`$add`, `$subtract`, `$multiply`, `$divide`, `$mod`, `$abs`
+`$add`, `$subtract`, `$multiply`, `$divide`, `$mod`, `$abs`, `$floor`, `$ceil`, `$round`, `$trunc`, `$pow`, `$sqrt`, `$exp`, `$ln`, `$log`
 
 ```javascript
 // Total value greater than 1000
 products.find({
   $expr: { $gt: [{ $multiply: ['$price', '$quantity'] }, 1000] },
 });
+
+// Rounded to 2 decimals, MongoDB half-to-even rounding ($round: 10.5 -> 10, 11.5 -> 12)
+products.aggregate([{ $project: { price: { $round: ['$price', 2] } } }]);
+
+// Non-positive domain values throw, like MongoDB: $sqrt(-1), $ln(0), $log([0, 2])
+products.find({ $expr: { $gte: [{ $sqrt: '$area' }, 5] } });
 ```
 
 #### String
@@ -1037,7 +1043,7 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 55   | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 64   | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
 | Bundle size (gzipped) | ✅ ~11KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 
