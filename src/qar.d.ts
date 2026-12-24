@@ -391,9 +391,10 @@ declare class Qar<T = any> {
   constructor(items?: T[]);
 
   /**
-   * Creates a single-field index used to accelerate exact-equality and scalar range queries.
+   * Creates a single-field or compound index used to accelerate equality-prefix and scalar range queries.
+   * Compound key order is significant; usable query predicates must start at the leftmost indexed field.
    * The caller is responsible for rebuilding or dropping indexes after source data changes.
-   * @param keys - A single field path mapped to 1 (ascending) or -1 (descending).
+   * @param keys - One or more ordered field paths mapped to 1 (ascending) or -1 (descending).
    * @param options - Supported option: custom index name.
    * @returns The index name.
    */
@@ -403,7 +404,7 @@ declare class Qar<T = any> {
   getIndexes(): IndexDescription[];
 
   /**
-   * Drops an index by name or single-field key specification.
+   * Drops an index by name or ordered single/compound key specification.
    * @returns The number of indexes before the operation and an ok status.
    */
   dropIndex(index: string | IndexSpecification): DropIndexResult;

@@ -176,8 +176,8 @@ describe('IndexManager', () => {
     const manager = new IndexManager([]);
     expect(() => manager.createIndex(null)).toThrow(/plain object/);
     expect(() => manager.createIndex(new Map())).toThrow(/plain object/);
-    expect(() => manager.createIndex({})).toThrow(/single-field/);
-    expect(() => manager.createIndex({ a: 1, b: 1 })).toThrow(/single-field/);
+    expect(() => manager.createIndex({})).toThrow(/at least one field/);
+    expect(manager.createIndex({ a: 1, b: 1 })).toBe('a_1_b_1');
     expect(() => manager.createIndex({ 'a..b': 1 })).toThrow(/field path/);
     expect(() => manager.createIndex({ '': 1 })).toThrow(/field path/);
     expect(() => manager.createIndex({ $field: 1 })).toThrow(/field path/);
@@ -217,7 +217,7 @@ describe('IndexManager', () => {
     expect(manager.getIndexes()).toEqual([]);
     expect(() => manager.dropIndex('missing_1')).toThrow(/index not found/);
     expect(() => manager.dropIndex({ a: 1 })).toThrow(/index not found/);
-    expect(() => manager.dropIndex({})).toThrow(/single-field/);
+    expect(() => manager.dropIndex({})).toThrow(/at least one field/);
     expect(() => manager.dropIndex(1)).toThrow(/plain object/);
   });
 
@@ -232,5 +232,79 @@ describe('IndexManager', () => {
 
     manager.createIndex({ a: -1 });
     expect(manager.dropIndexes()).toEqual({ nIndexesWas: 1, ok: 1 });
+  });
+
+  test('builds ordered compound key patterns and supports equality prefixes', () => {
+    const items = [
+      { id: 1, tenant: 'a', status: 'active', age: 20 },
+      { id: 2, tenant: 'a', status: 'active', age: 30 },
+      { id: 3, tenant: 'b', status: 'active', age: 40 },
+      { id: 4, tenant: 'a', status: 'paused', age: 35 },
+      { id: 5, tenant: 'a', status: 'active', age: 25 },
+    ];
+    const manager = new IndexManager(items);
+
+    expect(manager.createIndex({ tenant: 1, status: 1, age: -1 })).toBe('tenant_1_status_1_age_-1');
+    expect(manager.getIndexes()).toEqual([{
+      v: 2,
+      key: { tenant: 1, status: 1, age: -1 },
+      name: 'tenant_1_status_1_age_-1',
+    }]);
+    expect(manager.getCandidates({ tenant: 'a' })).toEqual([items[0], items[1], items[3], items[4]]);
+    expect(manager.getCandidates({ tenant: 'a', status: 'active' })).toEqual([
+      items[0], items[1], items[4],
+    ]);
+    expect(manager.getCandidates({ status: 'active' })).toBeNull();
+  });
+
+  test('uses a range scan on the next field after an equality prefix', () => {
+    const items = [
+      { id: 1, tenant: 'a', status: 'active', age: 20 },
+      { id: 2, tenant: 'a', status: 'active', age: 30 },
+      { id: 3, tenant: 'b', status: 'active', age: 40 },
+      { id: 4, tenant: 'a', status: 'paused', age: 35 },
+      { id: 5, tenant: 'a', status: 'active', age: 25 },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ tenant: 1, status: 1, age: -1 });
+
+    expect(manager.getCandidates({
+      tenant: 'a',
+      status: 'active',
+      age: { $gte: 25, $lt: 35 },
+    })).toEqual([items[1], items[4]]);
+  });
+
+  test('supports range scans on the leading field of a compound index', () => {
+    const items = [
+      { id: 1, score: 40, category: 'a' },
+      { id: 2, score: 10, category: 'b' },
+      { id: 3, score: 30, category: 'a' },
+      { id: 4, score: 20, category: 'b' },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ score: -1, category: 1 });
+
+    expect(manager.getCandidates({ score: { $gte: 20, $lt: 40 } })).toEqual([
+      items[2], items[3],
+    ]);
+  });
+
+  test('matches compound index patterns by ordered fields and directions', () => {
+    const manager = new IndexManager([{ a: 1, b: 2 }]);
+    manager.createIndex({ a: 1, b: -1 });
+
+    expect(manager.createIndex({ a: 1, b: -1 })).toBe('a_1_b_-1');
+    expect(manager.createIndex({ b: -1, a: 1 })).toBe('b_-1_a_1');
+    expect(manager.getIndexes().map(({ key }) => key)).toEqual([
+      { a: 1, b: -1 },
+      { b: -1, a: 1 },
+    ]);
+    expect(manager.dropIndex({ a: 1, b: -1 })).toEqual({ nIndexesWas: 2, ok: 1 });
+    expect(manager.getIndexes()).toEqual([{
+      v: 2,
+      key: { b: -1, a: 1 },
+      name: 'b_-1_a_1',
+    }]);
   });
 });

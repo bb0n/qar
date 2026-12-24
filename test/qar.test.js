@@ -228,4 +228,31 @@ describe('Qar convenience methods', () => {
     expect(q.distinct('cat', { active: true }).sort()).toEqual(['a', 'b'].sort());
     expect(q.distinct('cat', { active: false }).sort()).toEqual(['a'].sort());
   });
+
+  test('compound indexes accelerate left-prefix equality and equality-plus-range queries', () => {
+    const source = [
+      { id: 1, tenant: 'a', status: 'active', age: 20 },
+      { id: 2, tenant: 'a', status: 'active', age: 30 },
+      { id: 3, tenant: 'b', status: 'active', age: 40 },
+      { id: 4, tenant: 'a', status: 'paused', age: 35 },
+      { id: 5, tenant: 'a', status: 'active', age: 25 },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ tenant: 1, status: 1, age: -1 });
+
+    const query = { tenant: 'a', status: 'active', age: { $gte: 25, $lt: 35 } };
+    const getCandidates = jest.spyOn(q._indexManager, 'getCandidates');
+
+    expect(q.find(query).toArray()).toEqual([source[1], source[4]]);
+    expect(q.count({ tenant: 'a' })).toBe(4);
+    expect(q.find({ status: 'active' }).toArray()).toEqual([
+      source[0], source[1], source[2], source[4],
+    ]);
+    expect(getCandidates).toHaveBeenCalledWith(query);
+    expect(q.getIndexes()).toEqual([{
+      v: 2,
+      key: { tenant: 1, status: 1, age: -1 },
+      name: 'tenant_1_status_1_age_-1',
+    }]);
+  });
 });

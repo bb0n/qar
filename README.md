@@ -129,7 +129,26 @@ Creates a new Qar instance with your array of objects.
 
 #### Index management
 
-`createIndex(keys, options?)` creates a single-field index and returns its name. `getIndexes()` lists index descriptions, `dropIndex(nameOrKey)` removes one index, and `dropIndexes()` removes all indexes. Indexes are used automatically when a query contains a supported equality predicate.
+`createIndex(keys, options?)` creates a single-field or compound index and returns its name. `getIndexes()` lists index descriptions, `dropIndex(nameOrKey)` removes one index, and `dropIndexes()` removes all indexes. Indexes are selected automatically for supported equality-prefix queries and range predicates on the next indexed field. Compound key order is significant: a query must constrain the leftmost indexed field before later fields can be used.
+
+Compound indexes preserve the order of the key specification. For example:
+
+```javascript
+users.createIndex({ tenantId: 1, status: 1, age: -1 });
+
+// Uses the leftmost prefix:
+users.find({ tenantId: 'tenant-a' }).toArray();
+
+// Uses the equality prefix followed by a range scan:
+users.find({
+  tenantId: 'tenant-a',
+  status: 'active',
+  age: { $gte: 18, $lt: 30 },
+}).toArray();
+```
+
+A query on `status` alone cannot use this index because it skips the leftmost `tenantId` field. Index scans only select candidate documents; Qar's matcher rechecks the complete query. Indexes do not currently accelerate sorting. As with other indexes, rebuild or drop an index after externally changing indexed source data.
+
 
 ### Methods
 

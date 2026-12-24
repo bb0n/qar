@@ -60,21 +60,13 @@ const normalizeKeySpec = (keys) => {
   }
 
   const fields = Object.keys(keys);
-  if (fields.length !== 1) {
-    throw new TypeError('[indexManager] only single-field indexes are supported');
+  if (fields.length === 0) {
+    throw new TypeError('[indexManager] index key specification must contain at least one field');
   }
 
-  const field = fields[0];
-  const direction = keys[field];
-  if (!field || field.startsWith('$') || field.split('.').some((part) => !part)) {
-    throw new TypeError('[indexManager] invalid index field path');
-  }
-  if (direction !== 1 && direction !== -1) {
-    throw new TypeError('[indexManager] index direction must be 1 or -1');
-  }
-
-  return { field, direction };
-};
+  const directions = fields.map((field) => keys[field]);
+  fields.forEach((field, index) => {
+    if (!field || field.startsWith('
 
 const containsExpression = (query) => {
   if (typeOf(query) !== 'object' || query === null) return false;
@@ -167,10 +159,32 @@ const upperBound = (entries, value) => {
   return low;
 };
 
-const getRangeCandidates = (index, range) => {
+const createTrieNode = () => ({
+  children: new Map(),
+  records: [],
+  sortedEntriesByType: new Map(),
+});
+
+const finalizeTrie = (node) => {
+  for (const child of node.children.values()) {
+    finalizeTrie(child);
+    const type = typeOf(child.value);
+    if (!comparableTypes.has(type)) continue;
+    if (type === 'number' && Number.isNaN(child.value)) continue;
+    if (type === 'date' && Number.isNaN(child.value.getTime())) continue;
+    if (!node.sortedEntriesByType.has(type)) node.sortedEntriesByType.set(type, []);
+    node.sortedEntriesByType.get(type).push({ value: child.value, node: child });
+  }
+
+  for (const entries of node.sortedEntriesByType.values()) {
+    entries.sort((left, right) => compareValues(left.value, right.value));
+  }
+};
+
+const getRangeCandidates = (node, range) => {
   if (range.impossible) return [];
 
-  const entries = index.sortedEntriesByType.get(range.type) || [];
+  const entries = node.sortedEntriesByType.get(range.type) || [];
   let start = 0;
   let end = entries.length;
 
@@ -182,9 +196,36 @@ const getRangeCandidates = (index, range) => {
   }
 
   const records = [];
-  for (const entry of entries.slice(start, end)) records.push(...entry.records);
+  for (const entry of entries.slice(start, end)) records.push(...entry.node.records);
   records.sort((left, right) => left.position - right.position);
   return records.map(({ document }) => document);
+};
+
+const getNodeDocuments = (node) => node.records.map(({ document }) => document);
+
+const buildIndexTrie = (items, fields) => {
+  const root = createTrieNode();
+
+  for (let position = 0; position < items.length; position++) {
+    const document = items[position];
+    const record = { position, document };
+    let node = root;
+
+    for (const field of fields) {
+      const value = objValueResolve(document, field);
+      const key = canonicalIndexValue(value);
+      if (!node.children.has(key)) {
+        const child = createTrieNode();
+        child.value = value;
+        node.children.set(key, child);
+      }
+      node = node.children.get(key);
+      node.records.push(record);
+    }
+  }
+
+  finalizeTrie(root);
+  return root;
 };
 
 class IndexManager {
@@ -194,7 +235,7 @@ class IndexManager {
   }
 
   createIndex(keys, options = {}) {
-    const { field, direction } = normalizeKeySpec(keys);
+    const { fields, directions } = normalizeKeySpec(keys);
     const normalizedOptions = options == null ? {} : options;
 
     if (!isPlainObject(normalizedOptions)) {
@@ -212,7 +253,11 @@ class IndexManager {
     }
 
     const existing = Array.from(this._indexes.values()).find(
-      (index) => index.field === field && index.direction === direction,
+      (index) =>
+        index.fields.length === fields.length &&
+        index.fields.every((field, position) =>
+          field === fields[position] && index.directions[position] === directions[position],
+        ),
     );
     if (existing) {
       if (requestedName !== undefined && requestedName !== existing.name) {
@@ -221,42 +266,20 @@ class IndexManager {
       return existing.name;
     }
 
-    const name = requestedName || field + '_' + direction;
+    const name = requestedName || fields.map((field, position) => field + '_' + directions[position]).join('_');
     if (this._indexes.has(name)) {
       throw new Error('[indexManager] index name already exists: ' + name);
     }
 
-    const entries = new Map();
-    for (let position = 0; position < this._items.length; position++) {
-      const document = this._items[position];
-      const value = objValueResolve(document, field);
-      const key = canonicalIndexValue(value);
-      if (!entries.has(key)) entries.set(key, { value, records: [] });
-      entries.get(key).records.push({ position, document });
-    }
-
-    const sortedEntriesByType = new Map();
-    for (const entry of entries.values()) {
-      const type = typeOf(entry.value);
-      if (!comparableTypes.has(type)) continue;
-      if (type === 'number' && Number.isNaN(entry.value)) continue;
-      if (type === 'date' && Number.isNaN(entry.value.getTime())) continue;
-      if (!sortedEntriesByType.has(type)) sortedEntriesByType.set(type, []);
-      sortedEntriesByType.get(type).push(entry);
-    }
-
-    for (const sortedEntries of sortedEntriesByType.values()) {
-      sortedEntries.sort((left, right) => compareValues(left.value, right.value));
-    }
-
-    this._indexes.set(name, { name, field, direction, entries, sortedEntriesByType });
+    const root = buildIndexTrie(this._items, fields);
+    this._indexes.set(name, { name, fields, directions, root });
     return name;
   }
 
   getIndexes() {
-    return Array.from(this._indexes.values(), ({ name, field, direction }) => ({
+    return Array.from(this._indexes.values(), ({ name, fields, directions }) => ({
       v: 2,
-      key: { [field]: direction },
+      key: Object.fromEntries(fields.map((field, position) => [field, directions[position]])),
       name,
     }));
   }
@@ -267,9 +290,13 @@ class IndexManager {
     if (typeOf(index) === 'string') {
       name = index;
     } else {
-      const { field, direction } = normalizeKeySpec(index);
+      const { fields, directions } = normalizeKeySpec(index);
       const existing = Array.from(this._indexes.values()).find(
-        (entry) => entry.field === field && entry.direction === direction,
+        (entry) =>
+          entry.fields.length === fields.length &&
+          entry.fields.every((field, position) =>
+            field === fields[position] && entry.directions[position] === directions[position],
+          ),
       );
       name = existing?.name;
     }
@@ -296,26 +323,46 @@ class IndexManager {
     let bestCandidates = null;
 
     for (const index of this._indexes.values()) {
-      if (!Object.prototype.hasOwnProperty.call(query, index.field)) continue;
-
-      const condition = query[index.field];
-      const equality = getEqualityValue(condition);
+      let node = index.root;
+      let usedEqualityPrefix = false;
       let candidates = null;
 
-      if (equality.supported) {
-        let key;
-        try {
-          key = canonicalIndexValue(equality.value);
-        } catch {
+      for (const field of index.fields) {
+        if (!Object.prototype.hasOwnProperty.call(query, field)) break;
+
+        const condition = query[field];
+        const equality = getEqualityValue(condition);
+
+        if (equality.supported) {
+          let key;
+          try {
+            key = canonicalIndexValue(equality.value);
+          } catch {
+            break;
+          }
+
+          const child = node.children.get(key);
+          if (!child) {
+            candidates = [];
+            break;
+          }
+
+          node = child;
+          usedEqualityPrefix = true;
           continue;
         }
-        const entry = index.entries.get(key);
-        candidates = entry ? entry.records.map(({ document }) => document) : [];
-      } else {
+
         const range = getRangeQuery(condition);
-        if (range === null) continue;
-        candidates = getRangeCandidates(index, range);
+        if (range !== null) {
+          candidates = getRangeCandidates(node, range);
+        }
+        break;
       }
+
+      if (candidates === null && usedEqualityPrefix) {
+        candidates = getNodeDocuments(node);
+      }
+      if (candidates === null) continue;
 
       if (bestCandidates === null || candidates.length < bestCandidates.length) {
         bestCandidates = candidates;
