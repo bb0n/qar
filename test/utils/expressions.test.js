@@ -89,7 +89,7 @@ describe('expressions extensions', () => {
     // size and arrayElemAt invalid forms
     expect(() => evaluateExpression({ $size: 'x' })).toThrow(/\$size requires an array/);
     expect(() => evaluateExpression({ $arrayElemAt: 'x' })).toThrow(/\$arrayElemAt requires an array/);
-    expect(evaluateExpression({ $arrayElemAt: [1, 0] })).toBeUndefined();
+    expect(() => evaluateExpression({ $arrayElemAt: [1, 0] })).toThrow(/\$arrayElemAt requires an array/);
   });
 
   test('$divide by zero throws and $switch without default throws', () => {
@@ -128,16 +128,18 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $unknown: 1 })).toThrow(/unknown operator/);
   });
 
-  test('$not, $reduce non-array and $cond object form', () => {
+  test('$not, $reduce non-array throw and $cond object form', () => {
     expect(evaluateExpression({ $not: { $eq: [1, 1] } })).toBe(false);
-    // reduce with non-array input should return initialValue
-    expect(evaluateExpression({ $reduce: { input: 'x', initialValue: 5, in: { $add: ['$$value', 1] } } })).toBe(5);
+    // reduce with non-array input throws (MongoDB behavior)
+    expect(() =>
+      evaluateExpression({ $reduce: { input: 'x', initialValue: 5, in: { $add: ['$$value', 1] } } }),
+    ).toThrow(/\$reduce requires an array input/);
     // $cond object form
     expect(evaluateExpression({ $cond: { if: { $eq: [2, 2] }, then: 'yes', else: 'no' } })).toBe('yes');
   });
 
-  test('$year on invalid date returns null and $toString null', () => {
-    expect(evaluateExpression({ $year: 'not-a-date' })).toBeNull();
+  test('$year on invalid input throws and $toString null', () => {
+    expect(() => evaluateExpression({ $year: 'not-a-date' })).toThrow(/\$year requires a date or numeric argument/);
     expect(evaluateExpression({ $toString: null })).toBeNull();
   });
 
@@ -259,10 +261,14 @@ describe('expressions extensions', () => {
     );
   });
 
-  test('indexOf two-arg, filter/map input-non-array and switch invalid forms', () => {
+  test('indexOf two-arg, filter/map non-array input throws and switch invalid forms', () => {
     expect(evaluateExpression({ $indexOfCP: ['hello', 'l'] })).toBe(2);
-    expect(evaluateExpression({ $filter: { input: 'x', cond: { $eq: ['$$this', 1] } } })).toEqual([]);
-    expect(evaluateExpression({ $map: { input: 'x', in: { $add: ['$$this', 1] } } })).toEqual([]);
+    expect(() => evaluateExpression({ $filter: { input: 'x', cond: { $eq: ['$$this', 1] } } })).toThrow(
+      /\$filter requires an array input/,
+    );
+    expect(() => evaluateExpression({ $map: { input: 'x', in: { $add: ['$$this', 1] } } })).toThrow(
+      /\$map requires an array input/,
+    );
     expect(() => evaluateExpression({ $switch: {} })).toThrow(/could not find a matching branch/);
   });
 
@@ -345,6 +351,103 @@ describe('expressions extensions', () => {
     const spec = { $filter: { input: [1, 2, 3, 4, 5], cond: { $gt: ['$$this', 1] }, limit: 2 } };
     expect(evaluateExpression(spec)).toEqual([2, 3]);
     expect(evaluateExpression({ $filter: { input: [1, 2, 3], cond: { $gt: ['$$this', 1] } } })).toEqual([2, 3]);
+  });
+
+  test('$mod and $abs', () => {
+    expect(evaluateExpression({ $mod: [7, 3] })).toBe(1);
+    expect(() => evaluateExpression({ $mod: [7, 0] })).toThrow(/can't \$mod by zero/);
+    expect(evaluateExpression({ $abs: -5 })).toBe(5);
+    expect(evaluateExpression({ $abs: null })).toBeNull();
+    expect(() => evaluateExpression({ $abs: 'x' })).toThrow(/\$abs requires a numeric argument/);
+  });
+
+  test('$add and $subtract date arithmetic', () => {
+    const d = new Date('2020-01-01T00:00:00Z');
+    expect(evaluateExpression({ $add: [d, 86400000] })).toEqual(new Date('2020-01-02T00:00:00Z'));
+    expect(evaluateExpression({ $subtract: [new Date('2020-01-02T00:00:00Z'), d] })).toBe(86400000);
+    expect(evaluateExpression({ $subtract: [new Date('2020-01-02T00:00:00Z'), 86400000] })).toEqual(d);
+    expect(() => evaluateExpression({ $add: [d, 'x'] })).toThrow(/can only add numbers to a date/);
+    expect(() => evaluateExpression({ $add: [d, d] })).toThrow(/only one date allowed/);
+    expect(() => evaluateExpression({ $subtract: [1, d] })).toThrow(/can't subtract a date from a number/);
+  });
+
+  test('date operators require a date or numeric argument', () => {
+    expect(() => evaluateExpression({ $month: [1, 2] })).toThrow(/\$month requires a date or numeric/);
+    expect(() => evaluateExpression({ $month: NaN })).toThrow(/requires a valid date/);
+    expect(evaluateExpression({ $year: 1577836800000 })).toBe(2020);
+    expect(evaluateExpression({ $dayOfMonth: null })).toBeNull();
+  });
+
+  test('$toBool, $toLong and $type', () => {
+    expect(evaluateExpression({ $toBool: 'false' })).toBe(true);
+    expect(evaluateExpression({ $toBool: 0 })).toBe(false);
+    expect(evaluateExpression({ $toBool: false })).toBe(false);
+    expect(evaluateExpression({ $toBool: null })).toBe(false);
+    expect(evaluateExpression({ $toLong: '1234567890123' })).toBe(1234567890123);
+    expect(evaluateExpression({ $toLong: 5.9 })).toBe(5);
+    expect(() => evaluateExpression({ $toLong: '9007199254740992' })).toThrow(/to long/);
+    expect(() => evaluateExpression({ $toLong: '99999999999999999999' })).toThrow(/to long/);
+    expect(evaluateExpression({ $type: 'abc' })).toBe('string');
+    expect(evaluateExpression({ $type: 1 })).toBe('double');
+    expect(evaluateExpression({ $type: null })).toBe('null');
+    expect(evaluateExpression({ $type: undefined })).toBe('missing');
+    expect(evaluateExpression({ $type: '$re' }, { re: /a/ })).toBe('regex');
+    expect(() => evaluateExpression({ $type: () => {} })).toThrow(/does not support type/);
+  });
+
+  test('$trim, $ltrim and $rtrim', () => {
+    expect(evaluateExpression({ $trim: { input: '  ab  ' } })).toBe('ab');
+    expect(evaluateExpression({ $trim: { input: 'xxabxx', chars: 'x' } })).toBe('ab');
+    expect(evaluateExpression({ $ltrim: { input: '  ab' } })).toBe('ab');
+    expect(evaluateExpression({ $rtrim: { input: 'ab  ' } })).toBe('ab');
+    expect(evaluateExpression({ $trim: { input: null } })).toBeNull();
+    expect(() => evaluateExpression({ $trim: { input: 5 } })).toThrow(/\$trim requires a string input/);
+    expect(() => evaluateExpression({ $trim: {} })).toThrow(/requires an input field/);
+  });
+
+  test('$isArray, $first, $last, $slice and $concatArrays', () => {
+    expect(evaluateExpression({ $isArray: 'x' })).toBe(false);
+    expect(evaluateExpression({ $isArray: [[1]] })).toBe(true);
+    expect(evaluateExpression({ $first: [1, 2] })).toBe(1);
+    expect(evaluateExpression({ $last: [1, 2] })).toBe(2);
+    expect(evaluateExpression({ $first: [] })).toBeNull();
+    expect(evaluateExpression({ $last: [] })).toBeNull();
+    expect(evaluateExpression({ $first: null })).toBeNull();
+    expect(() => evaluateExpression({ $first: 'x' })).toThrow(/\$first requires an array argument/);
+    expect(evaluateExpression({ $slice: [[1, 2, 3, 4], 1, 2] })).toEqual([2, 3]);
+    expect(evaluateExpression({ $slice: [[1, 2, 3], -2] })).toEqual([2, 3]);
+    expect(evaluateExpression({ $slice: [null, 2] })).toEqual([]);
+    expect(() => evaluateExpression({ $slice: [[1]] })).toThrow(/2 or 3 operands/);
+    expect(() => evaluateExpression({ $slice: [[1], 1, 0] })).toThrow(/positive third argument/);
+    expect(() => evaluateExpression({ $slice: [[1], NaN] })).toThrow(/non-zero second argument/);
+    expect(() => evaluateExpression({ $slice: [[1], 0] })).toThrow(/non-zero second argument/);
+    expect(() => evaluateExpression({ $slice: ['x', 1] })).toThrow(/\$slice requires an array argument/);
+    expect(evaluateExpression({ $slice: [[1, 2, 3], 2] })).toEqual([1, 2]);
+    expect(evaluateExpression({ $concatArrays: [[1], [2]] })).toEqual([1, 2]);
+    expect(evaluateExpression({ $concatArrays: [[1], null] })).toBeNull();
+    expect(() => evaluateExpression({ $concatArrays: [[1], 'x'] })).toThrow(/only supports array operands/);
+    expect(() => evaluateExpression({ $concatArrays: 'x' })).toThrow(/\$concatArrays requires an array of operands/);
+  });
+
+  test('$regexMatch', () => {
+    expect(evaluateExpression({ $regexMatch: { input: 'abc', regex: 'b' } })).toBe(true);
+    expect(evaluateExpression({ $regexMatch: { input: 'ABC', regex: 'abc', options: 'i' } })).toBe(true);
+    expect(evaluateExpression({ $regexMatch: { input: 'abc', regex: /z/ } })).toBe(false);
+    expect(() => evaluateExpression({ $regexMatch: { input: 5, regex: 'a' } })).toThrow(
+      /\$regexMatch requires a string input/,
+    );
+    expect(() => evaluateExpression({ $regexMatch: 'x' })).toThrow(/\$regexMatch requires an object/);
+  });
+
+  test('$indexOfCP honors the end argument', () => {
+    expect(evaluateExpression({ $indexOfCP: ['abcabc', 'b', 0, 3] })).toBe(1);
+    expect(evaluateExpression({ $indexOfCP: ['abcabc', 'b', 0, 0] })).toBe(-1);
+  });
+
+  test('$in non-array second operand and comparison operand count throw', () => {
+    expect(() => evaluateExpression({ $in: [1, 'x'] })).toThrow(/array as the second argument/);
+    expect(() => evaluateExpression({ $eq: [1, 1, 1] })).toThrow(/exactly 2 operands/);
+    expect(evaluateExpression({ $arrayElemAt: [null, 0] })).toBeNull();
   });
 
 });

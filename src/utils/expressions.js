@@ -37,19 +37,19 @@ const handleLogical = (op, expr, ctx) => {
     const arr = expr[op];
     if (typeOf(arr) !== 'array') throw new Error(`[expressions] ${op} requires an array of expressions`);
     return op === '$and'
-      ? { handled: true, result: arr.every((e) => Boolean(evaluateExpression(e, ctx))) }
-      : { handled: true, result: arr.some((e) => Boolean(evaluateExpression(e, ctx))) };
+      ? { result: arr.every((e) => Boolean(evaluateExpression(e, ctx))) }
+      : { result: arr.some((e) => Boolean(evaluateExpression(e, ctx))) };
   }
 
   if (op === '$not') {
-    return { handled: true, result: !Boolean(evaluateExpression(expr[op], ctx)) };
+    return { result: !Boolean(evaluateExpression(expr[op], ctx)) };
   }
 
   return undefined;
 };
 
 const handleArithmetic = (op, expr, ctx) => {
-  const ops = ['$add', '$subtract', '$multiply', '$divide'];
+  const ops = ['$add', '$subtract', '$multiply', '$divide', '$mod'];
   if (!ops.includes(op)) return undefined;
 
   const operands = expr[op];
@@ -61,16 +61,43 @@ const handleArithmetic = (op, expr, ctx) => {
   const rightValue = values[1];
 
   switch (op) {
-    case '$add':
-      return { handled: true, result: values.reduce((total, value) => total + value, 0) };
-    case '$subtract':
-      return { handled: true, result: leftValue - rightValue };
+    case '$add': {
+      const dates = values.filter((v) => typeOf(v) === 'date');
+      if (dates.length > 1) throw new Error(`[expressions] only one date allowed in an $add expression`);
+      if (dates.length === 1) {
+        if (values.some((v) => typeOf(v) !== 'date' && typeOf(v) !== 'number'))
+          throw new Error(`[expressions] $add can only add numbers to a date`);
+        return { result: new Date(dates[0].getTime() + values.reduce((t, v) => (typeOf(v) === 'number' ? t + v : t), 0)) };
+      }
+      return { result: values.reduce((total, value) => total + value, 0) };
+    }
+    case '$subtract': {
+      if (typeOf(leftValue) === 'number' && typeOf(rightValue) === 'date')
+        throw new Error(`[expressions] can't subtract a date from a number`);
+      if (typeOf(leftValue) === 'date' && typeOf(rightValue) === 'number')
+        return { result: new Date(leftValue.getTime() - rightValue) };
+      return { result: leftValue - rightValue };
+    }
     case '$multiply':
-      return { handled: true, result: values.reduce((total, value) => total * value, 1) };
+      return { result: values.reduce((total, value) => total * value, 1) };
     case '$divide':
       if (rightValue === 0) throw new Error(`[expressions] can't $divide by zero`);
-      return { handled: true, result: leftValue / rightValue };
+      return { result: leftValue / rightValue };
+    case '$mod':
+      if (rightValue === 0) throw new Error(`[expressions] can't $mod by zero`);
+      return { result: leftValue % rightValue };
   }
+};
+
+const handleMathExtras = (op, expr, ctx) => {
+  if (op === '$abs') {
+    const value = evaluateOperand(expr[op], ctx);
+    if (value == null) return { result: null };
+    if (typeOf(value) !== 'number') throw new Error(`[expressions] $abs requires a numeric argument`);
+    return { result: Math.abs(value) };
+  }
+
+  return undefined;
 };
 
 const handleComparison = (op, expr, ctx) => {
@@ -78,8 +105,8 @@ const handleComparison = (op, expr, ctx) => {
   if (!ops.includes(op)) return undefined;
 
   const operands = expr[op];
-  if (typeOf(operands) !== 'array' || operands.length < MIN_OPERAND_COUNT)
-    throw new Error(`[expressions] ${op} requires an array of at least ${MIN_OPERAND_COUNT} operands`);
+  if (typeOf(operands) !== 'array' || operands.length !== 2)
+    throw new Error(`[expressions] ${op} requires an array of exactly 2 operands`);
 
   // A missing field resolves to undefined; MongoDB compares it as null.
   const resolve = (value) => (value === undefined ? null : value);
@@ -88,17 +115,17 @@ const handleComparison = (op, expr, ctx) => {
 
   switch (op) {
     case '$lt':
-      return { handled: true, result: leftValue < rightValue };
+      return { result: leftValue < rightValue };
     case '$lte':
-      return { handled: true, result: leftValue <= rightValue };
+      return { result: leftValue <= rightValue };
     case '$gt':
-      return { handled: true, result: leftValue > rightValue };
+      return { result: leftValue > rightValue };
     case '$gte':
-      return { handled: true, result: leftValue >= rightValue };
+      return { result: leftValue >= rightValue };
     case '$eq':
-      return { handled: true, result: deepEqual(leftValue, rightValue) };
+      return { result: deepEqual(leftValue, rightValue) };
     case '$ne':
-      return { handled: true, result: !deepEqual(leftValue, rightValue) };
+      return { result: !deepEqual(leftValue, rightValue) };
   }
 };
 
@@ -109,24 +136,27 @@ const handleArrayMembership = (op, expr, ctx) => {
     throw new Error(`[expressions] $in requires an array of at least ${MIN_OPERAND_COUNT} operands`);
   const value = evaluateOperand(operands[0], ctx);
   const list = evaluateOperand(operands[1], ctx);
-  return { handled: true, result: typeOf(list) === 'array' && list.includes(value) };
+  if (typeOf(list) !== 'array') throw new Error(`[expressions] $in requires an array as the second argument`);
+  return { result: list.includes(value) };
 };
 
 const handleStringOperators = (op, expr, ctx) => {
   if (op === '$strLenCP') {
     const val = evaluateOperand(expr[op], ctx);
     if (typeOf(val) !== 'string') throw new Error(`[expressions] $strLenCP requires a string argument`);
-    return { handled: true, result: Array.from(val).length };
+    return { result: Array.from(val).length };
   }
 
   if (op === '$indexOfCP') {
     const args = expr[op];
-    if (typeOf(args) !== 'array' || args.length < MIN_OPERAND_COUNT)
-      throw new Error(`[expressions] $indexOfCP requires an array of at least ${MIN_OPERAND_COUNT} operands`);
+    if (typeOf(args) !== 'array' || args.length < MIN_OPERAND_COUNT || args.length > 4)
+      throw new Error(`[expressions] $indexOfCP requires an array of 2 to 4 operands`);
     const sourceString = String(evaluateOperand(args[0], ctx));
     const substring = String(evaluateOperand(args[1], ctx));
     const start = args.length > 2 ? Number(evaluateOperand(args[2], ctx)) || DEFAULT_INDEX : DEFAULT_INDEX;
-    return { handled: true, result: sourceString.indexOf(substring, start) };
+    const end = args.length > 3 ? Number(evaluateOperand(args[3], ctx)) : undefined;
+    const bounded = end === undefined ? sourceString : sourceString.slice(0, Math.max(0, end));
+    return { result: bounded.indexOf(substring, start) };
   }
 
   if (op === '$split') {
@@ -135,10 +165,20 @@ const handleStringOperators = (op, expr, ctx) => {
       throw new Error(`[expressions] $split requires an array of at least ${MIN_OPERAND_COUNT} operands`);
     const sourceString = evaluateOperand(args[0], ctx);
     const delim = evaluateOperand(args[1], ctx);
-    if (sourceString == null || delim == null) return { handled: true, result: null };
+    if (sourceString == null || delim == null) return { result: null };
     if (typeOf(delim) !== 'string' || delim === '')
       throw new Error(`[expressions] $split requires a non-empty separator`);
-    return { handled: true, result: String(sourceString).split(delim) };
+    return { result: String(sourceString).split(delim) };
+  }
+
+  if (op === '$regexMatch') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object') throw new Error(`[expressions] $regexMatch requires an object argument`);
+    const input = evaluateOperand(spec.input, ctx);
+    if (typeOf(input) !== 'string') throw new Error(`[expressions] $regexMatch requires a string input`);
+    const options = spec.options !== undefined ? String(evaluateOperand(spec.options, ctx)) : undefined;
+    const pattern = spec.regex instanceof RegExp ? spec.regex : new RegExp(evaluateOperand(spec.regex, ctx), options);
+    return { result: pattern.test(input) };
   }
 
   return undefined;
@@ -148,7 +188,7 @@ const handleArrayOperators = (op, expr, ctx) => {
   if (op === '$size') {
     const val = evaluateOperand(expr[op], ctx);
     if (typeOf(val) !== 'array') throw new Error(`[expressions] $size requires an array argument`);
-    return { handled: true, result: val.length };
+    return { result: val.length };
   }
 
   if (op === '$arrayElemAt') {
@@ -157,20 +197,20 @@ const handleArrayOperators = (op, expr, ctx) => {
       throw new Error(`[expressions] $arrayElemAt requires an array of at least ${MIN_OPERAND_COUNT} operands`);
     const arr = evaluateOperand(args[0], ctx);
     const index = Number(evaluateOperand(args[1], ctx));
-    if (typeOf(arr) !== 'array') return { handled: true, result: undefined };
-    return { handled: true, result: index < 0 ? arr[arr.length + index] : arr[index] };
+    if (arr == null) return { result: null };
+    if (typeOf(arr) !== 'array') throw new Error(`[expressions] $arrayElemAt requires an array argument`);
+    return { result: index < 0 ? arr[arr.length + index] : arr[index] };
   }
 
   if (op === '$filter') {
     const spec = expr[op];
     if (typeOf(spec) !== 'object') throw new Error(`[expressions] $filter requires an object argument`);
     const input = evaluateOperand(spec.input, ctx);
-    if (typeOf(input) !== 'array') return [];
+    if (typeOf(input) !== 'array') throw new Error(`[expressions] $filter requires an array input`);
     const as = spec.as || 'this';
     const cond = spec.cond;
     const limit = spec.limit !== undefined ? Number(evaluateOperand(spec.limit, ctx)) : Infinity;
-    return {
-      handled: true,
+    return {
       result: input.filter((el, i) => {
         const localCtx = Object.assign({}, el);
         localCtx.__vars = Object.assign({}, ctx && ctx.__vars ? ctx.__vars : {}, { [as]: el, index: i });
@@ -183,11 +223,10 @@ const handleArrayOperators = (op, expr, ctx) => {
     const spec = expr[op];
     if (typeOf(spec) !== 'object') throw new Error(`[expressions] $map requires an object argument`);
     const input = evaluateOperand(spec.input, ctx);
-    if (typeOf(input) !== 'array') return [];
+    if (typeOf(input) !== 'array') throw new Error(`[expressions] $map requires an array input`);
     const as = spec.as || 'this';
     const inExpr = spec.in;
-    return {
-      handled: true,
+    return {
       result: input.map((el, i) => {
         const localCtx = Object.assign({}, el);
         localCtx.__vars = Object.assign({}, ctx && ctx.__vars ? ctx.__vars : {}, { [as]: el, index: i });
@@ -200,11 +239,10 @@ const handleArrayOperators = (op, expr, ctx) => {
     const spec = expr[op];
     if (typeOf(spec) !== 'object') throw new Error(`[expressions] $reduce requires an object argument`);
     const input = evaluateOperand(spec.input, ctx);
+    if (typeOf(input) !== 'array') throw new Error(`[expressions] $reduce requires an array input`);
     const inExpr = spec.in;
     const initial = evaluateOperand(spec.initialValue, ctx);
-    if (typeOf(input) !== 'array') return { handled: true, result: initial };
-    return {
-      handled: true,
+    return {
       result: input.reduce((accumulator, el, i) => {
         const localCtx = Object.assign({}, el);
         localCtx.__vars = Object.assign({}, ctx && ctx.__vars ? ctx.__vars : {}, {
@@ -217,28 +255,71 @@ const handleArrayOperators = (op, expr, ctx) => {
     };
   }
 
+  if (op === '$isArray') {
+    return { result: typeOf(evaluateOperand(expr[op], ctx)) === 'array' };
+  }
+
+  if (op === '$first' || op === '$last') {
+    const arr = evaluateOperand(expr[op], ctx);
+    if (arr == null) return { result: null };
+    if (typeOf(arr) !== 'array') throw new Error(`[expressions] ${op} requires an array argument`);
+    return { result: op === '$first' ? (arr.length ? arr[0] : null) : arr.length ? arr[arr.length - 1] : null };
+  }
+
+  if (op === '$slice') {
+    const args = expr[op];
+    if (typeOf(args) !== 'array' || args.length < 2 || args.length > 3)
+      throw new Error(`[expressions] $slice requires an array of 2 or 3 operands`);
+    const arr = evaluateOperand(args[0], ctx);
+    if (arr == null) return { result: [] };
+    if (typeOf(arr) !== 'array') throw new Error(`[expressions] $slice requires an array argument`);
+    if (args.length === 3) {
+      const position = Number(evaluateOperand(args[1], ctx));
+      const count = Number(evaluateOperand(args[2], ctx));
+      if (!(count > 0)) throw new Error(`[expressions] $slice requires a positive third argument`);
+      return { result: arr.slice(position, position + count) };
+    }
+    const count = Number(evaluateOperand(args[1], ctx));
+    if (count === 0 || !Number.isFinite(count)) throw new Error(`[expressions] $slice requires a non-zero second argument`);
+    return { result: count > 0 ? arr.slice(0, count) : arr.slice(count) };
+  }
+
+  if (op === '$concatArrays') {
+    const args = expr[op];
+    if (typeOf(args) !== 'array') throw new Error(`[expressions] $concatArrays requires an array of operands`);
+    const values = args.map((a) => evaluateOperand(a, ctx));
+    if (values.some((v) => v == null)) return { result: null };
+    if (values.some((v) => typeOf(v) !== 'array'))
+      throw new Error(`[expressions] $concatArrays only supports array operands`);
+    return { result: [].concat(...values) };
+  }
+
   return undefined;
 };
 
 const handleDateOperators = (op, expr, ctx) => {
   const dateOps = ['$year', '$month', '$dayOfMonth', '$hour', '$minute', '$second'];
   if (!dateOps.includes(op)) return undefined;
-  const parsedDate = new Date(evaluateOperand(expr[op], ctx));
-  if (isNaN(parsedDate.getTime())) return { handled: true, result: null };
+  const value = evaluateOperand(expr[op], ctx);
+  if (value == null) return { result: null };
+  if (typeOf(value) !== 'date' && typeOf(value) !== 'number')
+    throw new Error(`[expressions] ${op} requires a date or numeric argument`);
+  const parsedDate = new Date(value);
+  if (isNaN(parsedDate.getTime())) throw new Error(`[expressions] ${op} requires a valid date`);
 
   switch (op) {
     case '$year':
-      return { handled: true, result: parsedDate.getUTCFullYear() };
+      return { result: parsedDate.getUTCFullYear() };
     case '$month':
-      return { handled: true, result: parsedDate.getUTCMonth() + 1 };
+      return { result: parsedDate.getUTCMonth() + 1 };
     case '$dayOfMonth':
-      return { handled: true, result: parsedDate.getUTCDate() };
+      return { result: parsedDate.getUTCDate() };
     case '$hour':
-      return { handled: true, result: parsedDate.getUTCHours() };
+      return { result: parsedDate.getUTCHours() };
     case '$minute':
-      return { handled: true, result: parsedDate.getUTCMinutes() };
+      return { result: parsedDate.getUTCMinutes() };
     case '$second':
-      return { handled: true, result: parsedDate.getUTCSeconds() };
+      return { result: parsedDate.getUTCSeconds() };
   }
 };
 
@@ -246,16 +327,14 @@ const handleConditional = (op, expr, ctx) => {
   if (op === '$cond') {
     const args = expr[op];
     if (typeOf(args) === 'array' && args.length === 3) {
-      return {
-        handled: true,
+      return {
         result: evaluateOperand(args[0], ctx) ? evaluateOperand(args[1], ctx) : evaluateOperand(args[2], ctx),
       };
     }
 
     if (typeOf(args) === 'object') {
       const { if: ifExpr, then: thenExpr, else: elseExpr } = args;
-      return {
-        handled: true,
+      return {
         result: evaluateOperand(ifExpr, ctx) ? evaluateOperand(thenExpr, ctx) : evaluateOperand(elseExpr, ctx),
       };
     }
@@ -269,9 +348,9 @@ const handleConditional = (op, expr, ctx) => {
       throw new Error(`[expressions] $ifNull requires an array of at least ${MIN_OPERAND_COUNT} operands`);
     for (const arg of args) {
       const value = evaluateOperand(arg, ctx);
-      if (value != null) return { handled: true, result: value };
+      if (value != null) return { result: value };
     }
-    return { handled: true, result: null };
+    return { result: null };
   }
 
   if (op === '$switch') {
@@ -279,9 +358,9 @@ const handleConditional = (op, expr, ctx) => {
     if (typeOf(spec) !== 'object') throw new Error(`[expressions] $switch requires an object argument`);
     const branches = spec.branches || [];
     for (const br of branches) {
-      if (evaluateOperand(br.case, ctx)) return { handled: true, result: evaluateOperand(br.then, ctx) };
+      if (evaluateOperand(br.case, ctx)) return { result: evaluateOperand(br.then, ctx) };
     }
-    if (spec.default !== undefined) return { handled: true, result: evaluateOperand(spec.default, ctx) };
+    if (spec.default !== undefined) return { result: evaluateOperand(spec.default, ctx) };
     throw new Error(`[expressions] $switch could not find a matching branch`);
   }
 
@@ -308,24 +387,48 @@ const convertNumeric = (value, target) => {
 const handleTypeConversion = (op, expr, ctx) => {
   if (op === '$toString') {
     const value = evaluateOperand(expr[op], ctx);
-    return { handled: true, result: value == null ? null : String(value) };
+    return { result: value == null ? null : String(value) };
   }
 
   if (op === '$toInt') {
     const value = evaluateOperand(expr[op], ctx);
-    return { handled: true, result: convertNumeric(value, 'int') };
+    return { result: convertNumeric(value, 'int') };
   }
 
   if (op === '$toDouble') {
     const value = evaluateOperand(expr[op], ctx);
-    return { handled: true, result: convertNumeric(value, 'double') };
+    return { result: convertNumeric(value, 'double') };
   }
 
   if (op === '$toDate') {
     const v = evaluateOperand(expr[op], ctx);
     const d = new Date(v);
     if (isNaN(d.getTime())) throw new Error(`[expressions] cannot convert ${JSON.stringify(v)} to date`);
-    return { handled: true, result: d };
+    return { result: d };
+  }
+
+  if (op === '$toBool') {
+    const value = evaluateOperand(expr[op], ctx);
+    return { result: value != null && value !== 0 && value !== false };
+  }
+
+  if (op === '$toLong') {
+    const value = evaluateOperand(expr[op], ctx);
+    const result = convertNumeric(value, 'int');
+    if (result != null && !Number.isSafeInteger(result))
+      throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to long`);
+    return { result };
+  }
+
+  if (op === '$type') {
+    const value = evaluateOperand(expr[op], ctx);
+    if (value === undefined) return { result: 'missing' };
+    if (value === null) return { result: 'null' };
+    if (value instanceof RegExp) return { result: 'regex' };
+    const names = { number: 'double', string: 'string', boolean: 'bool', date: 'date', array: 'array', object: 'object' };
+    const name = names[typeOf(value)];
+    if (!name) throw new Error(`[expressions] $type does not support type: ${typeOf(value)}`);
+    return { result: name };
   }
 
   return undefined;
@@ -336,18 +439,18 @@ const handleStringHelpers = (op, expr, ctx) => {
     const parts = expr[op];
     if (typeOf(parts) !== 'array') throw new Error(`[expressions] $concat requires an array of operands`);
     const values = parts.map((p) => evaluateOperand(p, ctx));
-    if (values.some((v) => v == null)) return { handled: true, result: null };
-    return { handled: true, result: values.join('') };
+    if (values.some((v) => v == null)) return { result: null };
+    return { result: values.join('') };
   }
 
   if (op === '$toLower') {
     const v = evaluateOperand(expr[op], ctx);
-    return { handled: true, result: v == null ? '' : String(v).toLowerCase() };
+    return { result: v == null ? '' : String(v).toLowerCase() };
   }
 
   if (op === '$toUpper') {
     const v = evaluateOperand(expr[op], ctx);
-    return { handled: true, result: v == null ? '' : String(v).toUpperCase() };
+    return { result: v == null ? '' : String(v).toUpperCase() };
   }
 
   if (op === '$substr') {
@@ -357,7 +460,7 @@ const handleStringHelpers = (op, expr, ctx) => {
     const str = String(evaluateOperand(args[0], ctx));
     const start = Number(evaluateOperand(args[1], ctx)) || DEFAULT_INDEX;
     const len = Number(evaluateOperand(args[2], ctx)) || DEFAULT_INDEX;
-    return { handled: true, result: str.substr(start, len) };
+    return { result: str.substr(start, len) };
   }
 
   if (op === '$substrCP') {
@@ -367,7 +470,24 @@ const handleStringHelpers = (op, expr, ctx) => {
     const chars = Array.from(String(evaluateOperand(args[0], ctx)));
     const start = Number(evaluateOperand(args[1], ctx)) || DEFAULT_INDEX;
     const len = Number(evaluateOperand(args[2], ctx)) || DEFAULT_INDEX;
-    return { handled: true, result: chars.slice(start, start + len).join('') };
+    return { result: chars.slice(start, start + len).join('') };
+  }
+
+  if (op === '$trim' || op === '$ltrim' || op === '$rtrim') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object' || spec.input === undefined)
+      throw new Error(`[expressions] ${op} requires an input field`);
+    const value = evaluateOperand(spec.input, ctx);
+    if (value == null) return { result: null };
+    if (typeOf(value) !== 'string') throw new Error(`[expressions] ${op} requires a string input`);
+    const chars = spec.chars !== undefined ? String(evaluateOperand(spec.chars, ctx)) : ' \t\n\r\u000B\u000C';
+    const escaped = chars.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
+    const left = new RegExp(`^[${escaped}]+`);
+    const right = new RegExp(`[${escaped}]+$`);
+    return {
+      result:
+        op === '$trim' ? value.replace(left, '').replace(right, '') : op === '$ltrim' ? value.replace(left, '') : value.replace(right, ''),
+    };
   }
 
   return undefined;
@@ -390,6 +510,7 @@ const evaluateExpression = (expr, ctx) => {
   const handlers = [
     handleLogical,
     handleArithmetic,
+    handleMathExtras,
     handleComparison,
     handleArrayMembership,
     handleStringOperators,
@@ -402,7 +523,7 @@ const evaluateExpression = (expr, ctx) => {
 
   for (const h of handlers) {
     const res = h(op, expr, ctx);
-    if (res !== undefined) return res.handled ? res.result : res;
+    if (res !== undefined) return res.result;
   }
 
   if (op.startsWith('$')) {
