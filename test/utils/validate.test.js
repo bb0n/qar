@@ -28,6 +28,44 @@ describe('validateDatabaseLike', () => {
     expect(() => validateDatabaseLike(Object.create(null), '/test')).not.toThrow();
   });
 
+  test('allows shared (non-circular) references between documents', () => {
+    const shared = { tag: 'same' };
+    expect(() => validateDatabaseLike([{ ref: shared }, { ref: shared }], '/items')).not.toThrow();
+  });
+
+  test('throws on circular object references', () => {
+    const doc = { id: 1 };
+    doc.self = doc;
+
+    expect(() => validateDatabaseLike([doc], '/items')).toThrow(TypeError);
+    expect(() => validateDatabaseLike([doc], '/items')).toThrow('/items/0/self: circular reference not allowed');
+  });
+
+  test('throws on circular array references', () => {
+    const arr = [1];
+    arr.push(arr);
+
+    expect(() => validateDatabaseLike({ nested: arr }, '/root')).toThrow(TypeError);
+    expect(() => validateDatabaseLike({ nested: arr }, '/root')).toThrow('/root/nested/1: circular reference not allowed');
+  });
+
+  test('circular reference at the root reports the path where the cycle closes', () => {
+    const obj = {};
+    obj.self = obj;
+    expect(() => validateDatabaseLike(obj)).toThrow('/self: circular reference not allowed');
+
+    const arr = [1];
+    arr.push(arr);
+    expect(() => validateDatabaseLike(arr)).toThrow('/1: circular reference not allowed');
+  });
+
+  test('still validates siblings after a completed subtree traversal', () => {
+    // the same object appearing as a sibling after its subtree was fully
+    // traversed is a legal DAG, not a cycle: ancestors must be cleaned up
+    const leaf = {};
+    expect(() => validateDatabaseLike({ a: leaf, b: leaf }, '/root')).not.toThrow();
+  });
+
   test('throws on Date', () => {
     expect(() => validateDatabaseLike(new Date(), '/items/0')).toThrow(TypeError);
     expect(() => validateDatabaseLike(new Date(), '/items/0')).toThrow('Date not allowed');

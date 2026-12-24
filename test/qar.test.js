@@ -45,6 +45,31 @@ describe('Qar convenience methods', () => {
     expect(q.toArray()[0].nested.x).toBe(1);
   });
 
+  test('toArray rejects circular documents with a clear TypeError instead of crashing', () => {
+    const doc = { id: 1 };
+    doc.self = doc;
+
+    expect(() => new Qar([doc])).toThrow(/circular reference not allowed/);
+  });
+
+  test('toArray keeps an own __proto__ data key without hijacking the copy prototype', () => {
+    const doc = {};
+    Object.defineProperty(doc, '__proto__', {
+      value: { marker: 1 },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    doc.b = 1;
+
+    const out = new Qar([doc]).toArray();
+
+    expect(Object.getPrototypeOf(out[0])).toBe(Object.prototype);
+    expect(out[0].b).toBe(1);
+    expect(Object.keys(out[0])).toEqual(['__proto__', 'b']);
+    expect(out[0].__proto__).toEqual({ marker: 1 });
+  });
+
   test('find results are deep copies', () => {
     const q = new Qar(items);
     const res = q.find({ id: 1 }).toArray();
