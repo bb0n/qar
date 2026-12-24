@@ -251,12 +251,12 @@ const lookupStage = (docs, spec) => {
   });
 };
 
-const aggregate = (docs = [], pipeline = []) => {
+const aggregate = (docs = [], pipeline = [], indexManager = null) => {
   const initial = typeOf(docs) === 'array' ? docs.slice() : [];
-  const result = pipeline.reduce((cur, stage) => {
+  const result = pipeline.reduce((cur, stage, stageIndex) => {
     const key = Object.keys(stage)[0];
     const spec = stage[key];
-    if (key === '$match') return applyQuery(cur, spec);
+    if (key === '$match') return applyQuery(cur, spec, { indexManager: stageIndex === 0 ? indexManager : null });
     if (key === '$unwind') return unwindStage(cur, spec);
     if (key === '$group') return groupStage(cur, spec);
     if (key === '$sort') return sortDocuments(cur, spec);

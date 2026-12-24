@@ -64,13 +64,15 @@
     "test": "jest --verbose",
     "build": "jest --verbose && node build.js && node scripts/cjs-entry-smoke.cjs",
     "coverage": "jest --collect-coverage",
-    "coverage:open": "(start ./coverage/lcov-report/index.html || open ./coverage/lcov-report/index.html || xdg-open ./coverage/lcov-report/index.html)"
+    "coverage:open": "(start ./coverage/lcov-report/index.html || open ./coverage/lcov-report/index.html || xdg-open ./coverage/lcov-report/index.html)",
+    "typecheck": "tsc --noEmit --strict --module NodeNext --moduleResolution NodeNext --target ES2020 test/types/index-management.ts"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
     "esbuild": "^0.28.2",
     "jest": "^30.5.2",
-    "jest-esbuild": "^0.4.0"
+    "jest-esbuild": "^0.4.0",
+    "typescript": "5.9.3"
   },
   "overrides": {
     "picomatch": "^4.0.7",
