@@ -610,4 +610,29 @@ describe('applyQuery', () => {
     // An invalid quantifier-shaped sequence does not match the quantifier parser.
     expect(applyQuery(docs, { name: { $regex: '^a{,2}$' } })).toEqual([docs[2]]);
   });
+
+  test.concurrent('field paths never resolve through the prototype chain', () => {
+    const docs = [{ name: 'abc', meta: { size: 3 } }];
+
+    expect(applyQuery(docs, { constructor: { $exists: true } })).toEqual([]);
+    expect(applyQuery(docs, { 'name.length': 3 })).toEqual([]);
+    expect(applyQuery(docs, { 'name.0': 'a' })).toEqual([]);
+    expect(applyQuery(docs, { 'meta.constructor': { $exists: true } })).toEqual([]);
+    expect(applyQuery(docs, { 'meta.toString': { $exists: true } })).toEqual([]);
+
+    // Own properties keep matching normally.
+    expect(applyQuery(docs, { 'name.length': { $exists: false } })).toEqual(docs);
+    expect(applyQuery(docs, { 'meta.size': 3 })).toEqual(docs);
+  });
+
+  test.concurrent('indexing a prototype-chain path does not crash and matches nothing', () => {
+    const docs = [{ name: 'abc' }, { meta: {} }];
+    const indexManager = new IndexManager(docs);
+    indexManager.createIndex({ 'name.length': 1 });
+    indexManager.createIndex({ 'meta.constructor': 1 });
+
+    expect(applyQuery(docs, { 'name.length': 3 }, { indexManager })).toEqual([]);
+    expect(applyQuery(docs, { 'meta.constructor': { $exists: true } }, { indexManager })).toEqual([]);
+    expect(applyQuery(docs, { name: 'abc' }, { indexManager })).toEqual([docs[0]]);
+  });
 });

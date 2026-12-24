@@ -16,6 +16,14 @@ describe('object helpers', () => {
     expect(() => setByPath(null, 'a.b', 1)).not.toThrow();
   });
 
+  test('setByPath ignores unsafe last key without writing', () => {
+    const obj = { a: 1 };
+    setByPath(obj, 'x.__proto__', 1);
+    setByPath(obj, 'constructor', 1);
+    expect(obj).toEqual({ a: 1 });
+    expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted')).toBe(false);
+  });
+
   test('getByPath returns undefined for missing path', () => {
     expect(getByPath({}, 'missing.path')).toBeUndefined();
   });
@@ -67,6 +75,34 @@ describe('object helpers', () => {
   test.concurrent.each(pathValueCases)('%p, %s -> %p', async (obj, key, expected) => {
     // @ts-ignore
     expect(objValueResolve(obj, key)).toEqual(expected);
+  });
+
+  test('objValueResolve reads only own properties, never the prototype chain', () => {
+    expect(objValueResolve({ a: 1 }, 'constructor')).toBeUndefined();
+    expect(objValueResolve({ a: 1 }, 'toString')).toBeUndefined();
+    expect(objValueResolve({ name: 'abc' }, 'name.length')).toBeUndefined();
+    expect(objValueResolve({ name: 'abc' }, 'name.0')).toBeUndefined();
+  });
+
+  test('objValueResolve returns undefined for null receiver and reads array indices', () => {
+    expect(objValueResolve(null, 'a')).toBeUndefined();
+    expect(objValueResolve('abc', 'length')).toBeUndefined();
+    expect(objValueResolve(42, 'toFixed')).toBeUndefined();
+    expect(objValueResolve(['x'], '0')).toBe('x');
+  });
+
+  test('objPathResolve does not resolve prototype-chain paths', () => {
+    const doc = { name: 'abc', meta: {} };
+    expect(objPathResolve(doc, 'constructor.name')).toBeUndefined();
+    expect(objPathResolve(doc, 'meta.constructor')).toBeUndefined();
+    expect(objPathResolve(doc, 'name.length')).toBeUndefined();
+    expect(objPathResolve(doc, 'name.0')).toBeUndefined();
+    expect(objPathResolve(doc, 'meta.toString')).toBeUndefined();
+  });
+
+  test('objPathResolve still resolves own properties and array indices', () => {
+    expect(objPathResolve({ a: [{ b: 2 }] }, 'a.0.b')).toBe(2);
+    expect(objPathResolve({ a: { '': 1 } }, 'a.')).toBe(1);
   });
 
   test('returns primitives and null/undefined unchanged', () => {

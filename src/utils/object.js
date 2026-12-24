@@ -5,8 +5,20 @@ const isSafeKey = (key) => {
   return key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
 };
 
+const isOwnProperty = (obj, key) => {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+};
+
+const canTraverse = (value) => {
+  const type = typeOf(value);
+  return type === 'object' || type === 'array';
+};
+
 const objValueResolve = (obj = {}, key = '') => {
   if (key.includes('.')) return objPathResolve(obj, key);
+  if (obj == null) return undefined;
+  if (!canTraverse(obj)) return undefined;
+  if (!isOwnProperty(obj, key)) return undefined;
   return obj[key];
 };
 
@@ -17,7 +29,7 @@ const objPathResolve = (obj = {}, path = '') => {
 
   const properties = path.split('.');
   const result = properties.reduce((cur, prop) => {
-    if (cur == null) return undefined;
+    if (cur == null || !canTraverse(cur) || !isOwnProperty(cur, prop)) return undefined;
     return cur[prop];
   }, obj);
 
