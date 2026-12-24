@@ -2,10 +2,11 @@
   "name": "qar-playground",
   "private": true,
   "type": "module",
+  "packageManager": "yarn@1.22.22",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "cf-build": "cd .. && yarn install --ignore-engines --frozen-lockfile && node build.js && cd playground && yarn build",
+    "cf-build": "cd .. && yarn install --ignore-engines --frozen-lockfile --production=false && node build.js && cd playground && yarn build",
     "preview": "vite preview"
   },
   "dependencies": {
