@@ -57,18 +57,20 @@ const handleArithmetic = (op, expr, ctx) => {
   if (!ops.includes(op)) return undefined;
 
   const operands = expr[op];
-  if (typeOf(operands) !== 'array' || operands.length < MIN_OPERAND_COUNT) return { handled: true, result: false };
+  if (typeOf(operands) !== 'array' || operands.length < MIN_OPERAND_COUNT)
+    return { handled: true, result: false };
 
-  const leftValue = evaluateOperand(operands[0], ctx);
-  const rightValue = evaluateOperand(operands[1], ctx);
+  const values = operands.map((operand) => evaluateOperand(operand, ctx));
+  const leftValue = values[0];
+  const rightValue = values[1];
 
   switch (op) {
     case '$add':
-      return { handled: true, result: leftValue + rightValue };
+      return { handled: true, result: values.reduce((total, value) => total + value, 0) };
     case '$subtract':
       return { handled: true, result: leftValue - rightValue };
     case '$multiply':
-      return { handled: true, result: leftValue * rightValue };
+      return { handled: true, result: values.reduce((total, value) => total * value, 1) };
     case '$divide':
       return { handled: true, result: leftValue / rightValue };
   }
@@ -246,7 +248,7 @@ const handleConditional = (op, expr, ctx) => {
       const { if: ifExpr, then: thenExpr, else: elseExpr } = args;
       return {
         handled: true,
-        result: evaluateExpression(ifExpr, ctx) ? evaluateExpression(thenExpr, ctx) : evaluateExpression(elseExpr, ctx),
+        result: evaluateOperand(ifExpr, ctx) ? evaluateOperand(thenExpr, ctx) : evaluateOperand(elseExpr, ctx),
       };
     }
 
@@ -266,12 +268,29 @@ const handleConditional = (op, expr, ctx) => {
     if (typeOf(spec) !== 'object') return { handled: true, result: null };
     const branches = spec.branches || [];
     for (const br of branches) {
-      if (evaluateExpression(br.case, ctx)) return { handled: true, result: evaluateExpression(br.then, ctx) };
+      if (evaluateOperand(br.case, ctx)) return { handled: true, result: evaluateOperand(br.then, ctx) };
     }
-    return { handled: true, result: spec.default !== undefined ? evaluateExpression(spec.default, ctx) : null };
+    return { handled: true, result: spec.default !== undefined ? evaluateOperand(spec.default, ctx) : null };
   }
 
   return undefined;
+};
+
+const convertNumeric = (value, target) => {
+  if (value == null) return null;
+  if (typeOf(value) === 'boolean') return value ? 1 : 0;
+  if (typeOf(value) === 'number') {
+    if (!Number.isFinite(value)) throw new Error(`[expressions] cannot convert ${value} to ${target}`);
+    return target === 'int' ? Math.trunc(value) : value;
+  }
+  if (typeOf(value) === 'string') {
+    const text = value.trim();
+    const valid = target === 'int' ? /^[+-]?\d+$/.test(text) : text !== '';
+    const number = valid ? Number(text) : NaN;
+    if (!Number.isFinite(number)) throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to ${target}`);
+    return target === 'int' ? Math.trunc(number) : number;
+  }
+  throw new Error(`[expressions] cannot convert value to ${target}`);
 };
 
 const handleTypeConversion = (op, expr, ctx) => {
@@ -282,12 +301,12 @@ const handleTypeConversion = (op, expr, ctx) => {
 
   if (op === '$toInt') {
     const value = evaluateOperand(expr[op], ctx);
-    return { handled: true, result: Number.parseInt(value, 10) || 0 };
+    return { handled: true, result: convertNumeric(value, 'int') };
   }
 
   if (op === '$toDouble') {
     const value = evaluateOperand(expr[op], ctx);
-    return { handled: true, result: Number.parseFloat(value) || 0.0 };
+    return { handled: true, result: convertNumeric(value, 'double') };
   }
 
   if (op === '$toDate') {
