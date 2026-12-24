@@ -741,24 +741,24 @@ collection.find({ 'address.city': 'New York' }).toArray();
 
 Qar fails fast: shapes that MongoDB rejects throw an error instead of silently returning empty or wrong results.
 
-| Situation                                                                      | What happens                      |
-| ------------------------------------------------------------------------------ | --------------------------------- |
-| Unknown query / projection / expression operator                               | Throws (typo safety)              |
-| Unknown aggregation pipeline stage                                             | Throws                            |
-| Invalid `$unwind` or `$lookup` spec                                            | Throws                            |
-| Unknown or malformed `$group` accumulator / missing `_id`                       | Throws, like MongoDB              |
-| Mixing inclusion and exclusion (find projection or `$project`, except `_id`)   | Throws, like MongoDB              |
-| Unsupported projection value (e.g. `{ field: 'x' }`)                           | Throws, like MongoDB              |
-| Invalid `$slice` projection spec (wrong length, non-numeric, non-positive limit) | Throws, like MongoDB            |
-| Invalid `$expr` operand shape (e.g. non-array `$eq` value)                     | Throws, like MongoDB              |
-| Non-numeric operand in `$add` / `$subtract` / `$multiply` / `$divide` / `$mod` | Throws, like MongoDB              |
-| `$divide` or `$mod` by zero                                                    | Throws                            |
-| Unsupported input in `$toDate` / `$toInt` / `$toString` / …                    | Throws, like MongoDB's `$convert` |
+| Situation | What happens |
+| --- | --- |
+| Unknown query / projection / expression operator | Throws (typo safety) |
+| Unknown aggregation pipeline stage | Throws |
+| Invalid `$unwind` or `$lookup` spec | Throws |
+| Unknown or malformed `$group` accumulator / missing `_id` | Throws, like MongoDB |
+| Mixing inclusion and exclusion (find projection or `$project`, except `_id`) | Throws, like MongoDB |
+| Unsupported projection value (e.g. `{ field: 'x' }`) | Throws, like MongoDB |
+| Invalid `$slice` projection spec (wrong length, non-numeric, non-positive limit) | Throws, like MongoDB |
+| Invalid `$expr` operand shape (e.g. non-array `$eq` value) | Throws, like MongoDB |
+| Non-numeric operand in `$add` / `$subtract` / `$multiply` / `$divide` / `$mod` | Throws, like MongoDB |
+| `$divide` or `$mod` by zero | Throws |
+| Unsupported input in `$toDate` / `$toInt` / `$toString` / … | Throws, like MongoDB's `$convert` |
 | Invalid ISO calendar dates (e.g. `2017-02-30`) in `$toDate` / `$dateFromString` / `$convert` to date | Throws instead of silently rolling over |
-| `$filter` `limit` that is not a positive integer (`null` means no limit)        | Throws, like MongoDB              |
-| `$range` output exceeding 100,000,000 elements                                 | Throws (memory guard)             |
-| Invalid query operator operand (e.g. non-array `$in` value)                    | Evaluates to no match             |
-| `null` / missing input in `$to*` conversions                                   | Returns `null`, like `$convert`   |
+| `$filter` `limit` that is not a positive integer (`null` means no limit) | Throws, like MongoDB |
+| `$range` output exceeding 100,000,000 elements | Throws (memory guard) |
+| Invalid query operator operand (e.g. non-array `$in` value) | Evaluates to no match |
+| `null` / missing input in `$to*` conversions | Returns `null`, like `$convert` |
 
 ```javascript
 // This throws — '$multipy' is not a known operator (typo safety)
@@ -1249,7 +1249,7 @@ const categories = posts.aggregate([
 | Field projection      | ✅       | ✅         | ❌      | ❌       |
 | Expression operators  | ✅ 108   | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅       | ✅         | ✅      | ❌       |
-| Bundle size (gzipped) | ✅ ~16KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
+| Bundle size (gzipped) | ✅ ~19KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 
 Bundle sizes are measured the same way for every library: a full, minified ESM bundle built with esbuild and gzipped at level 9. For mingo this includes its complete default operator context; tree-shaking a custom context can reduce it.
 
