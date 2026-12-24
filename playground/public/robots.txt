@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://qarplay.toviszsolt.com/sitemap.xml
