@@ -361,7 +361,7 @@ products.find({ $expr: { $lt: ['$price', '$msrp'] } });
 
 #### Arithmetic
 
-`$add`, `$subtract`, `$multiply`, `$divide`
+`$add`, `$subtract`, `$multiply`, `$divide`, `$mod`, `$abs`
 
 ```javascript
 // Total value greater than 1000
@@ -372,7 +372,7 @@ products.find({
 
 #### String
 
-`$concat`, `$toLower`, `$toUpper`, `$substr`, `$substrCP`, `$strLenCP`, `$indexOfCP`, `$split`
+`$concat`, `$toLower`, `$toUpper`, `$substr`, `$substrCP`, `$strLenCP`, `$indexOfCP`, `$split`, `$trim`, `$ltrim`, `$rtrim`, `$regexMatch`
 
 ```javascript
 // Concatenate fields
@@ -383,7 +383,7 @@ users.find({
 
 #### Array
 
-`$size`, `$arrayElemAt`, `$filter`, `$map`, `$reduce`
+`$size`, `$arrayElemAt`, `$filter`, `$map`, `$reduce`, `$isArray`, `$first`, `$last`, `$slice`, `$concatArrays`
 
 ```javascript
 // Products with more than 5 tags
@@ -414,7 +414,7 @@ products.find({
 
 #### Type Conversion
 
-`$toString`, `$toInt`, `$toDouble`, `$toDate`
+`$toString`, `$toInt`, `$toDouble`, `$toDate`, `$toBool`, `$toLong`, `$type`
 
 ### Nested Properties
 
@@ -438,6 +438,7 @@ collection.find({ 'address.city': 'New York' }).toArray();
 - **Strict validation:** unknown query, field and expression operators, unknown pipeline stages and invalid `$unwind`/`$lookup` specs throw an error, so typos fail fast instead of returning empty results. Invalid `$expr` operand shapes (for example a non-array `$eq` value) throw a parse-style error, matching MongoDB. Invalid query operator operands (for example a non-array `$in` value) evaluate to no match.
 - **Object equality:** embedded object conditions ignore key order and compare `undefined` values precisely.
 - **Expression equality:** `$eq`/`$ne` compare a missing field as `null` and treat `NaN` as equal to itself.
+- **Expression date arithmetic:** `$add`/`$subtract` support `date ± number` → date and `date − date` → milliseconds, like MongoDB.
 - **Grouping and join keys:** `$group` `_id` values and `$lookup` field values are matched by type and structure, not by string coercion. `1` and `"1"` stay separate, embedded objects ignore key order and arrays compare element by element. Only plain data is supported as a key: `RegExp`, `Map`, `Set`, `BigInt`, functions and symbols throw an error.
 - **Numeric accumulators:** `$sum` and `$avg` count only actual numbers. `null`, strings (including numeric strings), booleans and `NaN` are ignored; `$avg` returns `null` when a group has no numeric values.
 
@@ -509,7 +510,11 @@ posts.find(
 
 ## Index Management (Large Datasets)
 
-Qar maintains indexes per `Qar` instance. Create them explicitly; the query planner selects a usable index automatically. Indexes accelerate candidate selection, while Qar's normal matcher still evaluates the complete query.
+Qar maintains indexes per `Qar` instance. You create them explicitly; the query planner then selects a usable index automatically. Indexes accelerate candidate selection, while Qar's normal matcher still evaluates the complete query — so an index never changes which documents a query returns, only how quickly they are found.
+
+### Creating Indexes
+
+Indexes are declared with `createIndex()`, passing a key pattern where the field name is the key and `1` / `-1` marks ascending or descending direction. A single field gives a single-field index; several fields give a compound index:
 
 ```javascript
 const users = new Qar([
@@ -518,36 +523,92 @@ const users = new Qar([
   { id: 3, tenantId: 'tenant-b', email: 'carol@example.com', active: false, age: 41, tags: ['viewer'] },
 ]);
 
-// Single-field and compound indexes
+// Single-field index
 users.createIndex({ email: 1 });
+
+// Compound index on three fields
 users.createIndex({ tenantId: 1, active: 1, age: -1 });
-
-// Optional index properties
-users.createIndex({ email: 1 }, { name: 'unique_email', unique: true });
-users.createIndex({ active: 1 }, { sparse: true });
-users.createIndex({ tenantId: 1, active: 1 }, {
-  partialFilterExpression: { active: true },
-});
-
-// List and remove indexes
-users.getIndexes();
-users.dropIndex('email_1');
-users.dropIndex({ tenantId: 1, active: 1, age: -1 });
-users.dropIndexes();
 ```
 
-**Supported index types and options**
+**Key order is significant.** The planner uses a compound index from its leftmost field onward: equality predicates may extend the prefix, and a range predicate may be used on the next field. For example, a query on `active` alone cannot use an index beginning with `tenantId`.
 
-- **Single-field and compound indexes.** Key order is significant. The planner uses a compound index from its leftmost field onward: equality predicates may extend the prefix, and a range predicate may be used on the next field. A query on `active` alone cannot use an index beginning with `tenantId`.
-- **Unique indexes.** `unique: true` validates complete index-key tuples when the index is created. For a non-sparse unique index, a missing field and explicit `null` share a key; an explicit `undefined` remains distinct. A sparse unique index checks only documents included in the sparse index. A partial unique index checks only documents matching its filter.
-- **Sparse indexes.** A document is omitted only when every indexed field path is missing. For a compound sparse index, the document is included when at least one indexed path exists; missing components are represented as `null` in the compound key. Explicit `undefined` and `null` are present values and remain indexed.
-- **Partial indexes.** `partialFilterExpression` is a non-empty, flat set of field predicates. Top-level logical filter expressions are not supported, and `sparse` cannot be combined with a partial filter. The planner uses a partial index only when the query contains conditions that exactly prove the indexed filter; stronger-but-different predicates and logical query forms use a scan fallback.
-- **Multikey indexes.** Array-valued fields are indexed by their distinct elements and by the whole array value. The planner can use `$in` candidate unions and `$all` candidate intersections. The final Qar matcher still applies its own array semantics, so a scalar equality condition does not match an array element. A compound multikey index rejects a document that has array values in more than one indexed field.
-- **Range and membership scans.** Equality, `$eq`, `$in`, `$all`, `$gt`, `$gte`, `$lt` and `$lte` can use suitable indexes. Range scans support number, string and boolean bounds. Date values are supported internally by the index manager, but the public constructor currently rejects `Date` objects in source data. `$nin` and range predicates on an index containing array values use a scan fallback.
+Indexes are managed per instance with:
 
-Automatic index selection applies to `find()`, `findOne()`, `count()`, `exists()`, `distinct()`, and a first-stage aggregation `$match`. Compound key order and dotted field paths are preserved. Index direction is retained in metadata but indexes do not currently accelerate sorting. Index intersection and query-plan diagnostics are not implemented.
+```javascript
+users.getIndexes();                                 // list existing indexes
+users.dropIndex('email_1');                         // drop by index name
+users.dropIndex({ tenantId: 1, active: 1, age: -1 }); // drop by key pattern
+users.dropIndexes();                                // drop all indexes
+```
 
-**Index maintenance is the caller's responsibility.** Qar retains the original source-array reference and does not observe external mutations. Rebuild or drop affected indexes after inserting, removing or reordering documents, or changing an indexed field. An out-of-date index can omit valid results. Queries without a suitable index continue to use a full collection scan.
+### Index Options
+
+`createIndex()` accepts an options object as its second argument. Each option is optional:
+
+```javascript
+users.createIndex({ email: 1 }, { name: 'unique_email', unique: true });
+users.createIndex({ active: 1 }, { sparse: true });
+users.createIndex(
+  { tenantId: 1, active: 1 },
+  { partialFilterExpression: { active: true } },
+);
+```
+
+| Option | What it does |
+| --- | --- |
+| `name` | Explicit index name (used by `dropIndex()`). Otherwise the key pattern implies the name, e.g. `email_1`. |
+| `unique` | Rejects documents that produce a duplicate complete index-key tuple. |
+| `sparse` | Omits documents where an indexed field path is missing. |
+| `partialFilterExpression` | Indexes only documents matching a filter. |
+
+**Unique indexes** validate complete index-key tuples when the index is created. A few details are worth knowing:
+
+- In a **non-sparse** unique index, a missing field and an explicit `null` share the same key; an explicit `undefined` remains distinct.
+- A **sparse** unique index checks only the documents included in the sparse index.
+- A **partial** unique index checks only the documents matching its filter.
+
+**Sparse indexes** omit a document only when *every* indexed field path is missing:
+
+- For a compound sparse index, the document is included when at least one indexed path exists; missing components are represented as `null` in the compound key.
+- Explicit `undefined` and `null` count as present values and remain indexed.
+
+**Partial indexes** (`partialFilterExpression`) restrict the index to a subset of documents:
+
+- The filter must be a non-empty, flat set of field predicates. Top-level logical filter expressions are not supported.
+- `sparse` cannot be combined with a partial filter.
+- The planner uses a partial index only when the query contains conditions that *exactly prove* the indexed filter. Stronger-but-different predicates and logical query forms fall back to a scan.
+
+### How the Query Planner Uses Indexes
+
+When you query, the planner inspects the query's conditions and looks for an index it can serve them from. If none fits, it falls back to a scan, and Qar's normal matcher still evaluates the complete query either way.
+
+**Equality prefix.** The planner uses a compound index from its leftmost field onward: equality predicates may extend the prefix, and a range predicate may be used on the next field.
+
+**Supported operators.** Equality, `$eq`, `$in`, `$all`, `$gt`, `$gte`, `$lt` and `$lte` can all use suitable indexes.
+
+**Range bounds.** Range scans support number, string and boolean bounds. Date values are supported internally by the index manager, but the public constructor currently rejects `Date` objects in source data.
+
+**Multikey (array) fields.** Array-valued fields are indexed by their distinct elements and by the whole array value:
+
+- The planner can build candidate unions with `$in` and candidate intersections with `$all`.
+- The final Qar matcher still applies its own array semantics, so a scalar equality condition does not match an array element.
+- A compound multikey index rejects a document that has array values in more than one indexed field.
+
+**Scan fallbacks.** Some queries cannot be served from an index and always scan:
+
+- `$nin`
+- Range predicates on an index containing array values
+- Queries whose conditions do not exactly prove a partial index's filter (for example stronger-but-different predicates or logical query forms)
+
+**Which methods benefit.** Automatic index selection applies to `find()`, `findOne()`, `count()`, `exists()`, `distinct()`, and a first-stage aggregation `$match`. Compound key order and dotted field paths are preserved.
+
+**What is not supported.** Index direction is retained in metadata, but indexes do not currently accelerate sorting. Index intersection and query-plan diagnostics are not implemented.
+
+### Index Maintenance
+
+**Index maintenance is the caller's responsibility.** Qar retains the original source-array reference and does not observe external mutations. If you insert, remove or reorder documents, or change an indexed field, rebuild or drop the affected indexes yourself. An out-of-date index can omit valid results.
+
+Queries without a suitable index continue to use a full collection scan, so a stale index is a correctness risk, not just a performance one.
 
 ## Aggregation Pipeline
 
@@ -838,9 +899,9 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 39   | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 54   | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
-| Bundle size (gzipped) | ✅ ~9KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
+| Bundle size (gzipped) | ✅ ~10KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 
 Bundle sizes are measured the same way for every library: a full, minified ESM bundle built with esbuild and gzipped at level 9. For mingo this includes its complete default operator context; tree-shaking a custom context can reduce it.
 
