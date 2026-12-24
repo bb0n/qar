@@ -124,6 +124,15 @@ describe('object helpers', () => {
     expect(sortDocuments('not-array', { a: 1 })).toBe('not-array');
   });
 
+  test('sortDocuments orders mixed types by the MongoDB BSON type order', () => {
+    const docs = [{ v: 'abc' }, { v: 10 }, { v: null }, { v: true }, { v: { x: 1 } }, { v: [1] }];
+    const sorted = sortDocuments(docs, { v: 1 }).map((d) => JSON.stringify(d.v));
+    expect(sorted).toEqual(['null', '10', '"abc"', '{"x":1}', '[1]', 'true']);
+    expect(sortDocuments(docs, { v: -1 }).map((d) => JSON.stringify(d.v))).toEqual(sorted.slice().reverse());
+    // missing field sorts like null, at the front in ascending order
+    expect(sortDocuments([{ v: 1 }, {}], { v: 1 }).map((d) => d.v)).toEqual([undefined, 1]);
+  });
+
   describe('deepEqual', () => {
     test('returns true for identical primitives', () => {
       expect(deepEqual(1, 1)).toBe(true);

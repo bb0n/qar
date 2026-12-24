@@ -386,6 +386,27 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $mod: [7, '3'] })).toThrow(/\$mod only supports numeric types/);
   });
 
+  test('comparisons use MongoDB BSON type ordering across types', () => {
+    expect(evaluateExpression({ $lt: [10, 'abc'] })).toBe(true);
+    expect(evaluateExpression({ $lt: ['abc', 10] })).toBe(false);
+    expect(evaluateExpression({ $gt: ['abc', 10] })).toBe(true);
+    expect(evaluateExpression({ $lte: [{ x: 1 }, [1]] })).toBe(true);
+    expect(evaluateExpression({ $gt: [true, [1]] })).toBe(true);
+    expect(evaluateExpression({ $gte: [new Date(0), false] })).toBe(true);
+    expect(evaluateExpression({ $lt: [null, 0] })).toBe(true);
+    expect(evaluateExpression({ $lt: [NaN, 0] })).toBe(true);
+    expect(evaluateExpression({ $lt: ['$missing', 0] }, {})).toBe(true);
+    expect(evaluateExpression({ $eq: [{ a: 1 }, { a: 1 }] })).toBe(true);
+  });
+
+  test('$in matches by BSON equality', () => {
+    expect(evaluateExpression({ $in: [NaN, [1, NaN]] })).toBe(true);
+    expect(evaluateExpression({ $in: [[1, 2], [[1, 2], 3]] })).toBe(true);
+    expect(evaluateExpression({ $in: [{ a: 1 }, [{ a: 1 }, 2]] })).toBe(true);
+    expect(evaluateExpression({ $in: [{ a: 1 }, [{ a: 2 }]] })).toBe(false);
+    expect(evaluateExpression({ $in: [1, ['x', 'y']] })).toBe(false);
+  });
+
   test('date operators require a date or numeric argument', () => {
     expect(() => evaluateExpression({ $month: [1, 2] })).toThrow(/\$month requires a date or numeric/);
     expect(() => evaluateExpression({ $month: NaN })).toThrow(/requires a valid date/);

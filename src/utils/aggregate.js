@@ -1,6 +1,7 @@
 import { applyQuery } from './applyQuery.js';
 import { evaluateExpression, evaluateOperand } from './expressions.js';
 import { deleteByPath, isPlainObject, objClone, objValueResolve, setByPath, sortDocuments } from './object.js';
+import { bsonCompare } from './compare.js';
 import { typeOf } from './typeOf.js';
 
 const canonicalKey = (value) => {
@@ -129,10 +130,10 @@ const updateGroupAccumulator = (groupAccumulator, doc, spec) => {
       }
     } else if (op === '$max') {
       const v = getValueFromSpec(doc, valSpec);
-      if (groupAccumulator[outField] === undefined || v > groupAccumulator[outField]) groupAccumulator[outField] = v;
+      if (groupAccumulator[outField] === undefined || bsonCompare(v, groupAccumulator[outField]) > 0) groupAccumulator[outField] = v;
     } else if (op === '$min') {
       const v = getValueFromSpec(doc, valSpec);
-      if (groupAccumulator[outField] === undefined || v < groupAccumulator[outField]) groupAccumulator[outField] = v;
+      if (groupAccumulator[outField] === undefined || bsonCompare(v, groupAccumulator[outField]) < 0) groupAccumulator[outField] = v;
     } else if (op === '$first') {
       if (groupAccumulator[outField] === unset) {
         const v = getValueFromSpec(doc, valSpec);

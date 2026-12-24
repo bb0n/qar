@@ -1,5 +1,6 @@
 import { deepEqual, objValueResolve } from './object.js';
 import { typeOf } from './typeOf.js';
+import { bsonCompare } from './compare.js';
 
 const MIN_OPERAND_COUNT = 2;
 const DEFAULT_INDEX = 0;
@@ -161,13 +162,13 @@ const handleComparison = (op, expr, ctx) => {
 
   switch (op) {
     case '$lt':
-      return { result: leftValue < rightValue };
+      return { result: bsonCompare(leftValue, rightValue) < 0 };
     case '$lte':
-      return { result: leftValue <= rightValue };
+      return { result: bsonCompare(leftValue, rightValue) <= 0 };
     case '$gt':
-      return { result: leftValue > rightValue };
+      return { result: bsonCompare(leftValue, rightValue) > 0 };
     case '$gte':
-      return { result: leftValue >= rightValue };
+      return { result: bsonCompare(leftValue, rightValue) >= 0 };
     case '$eq':
       return { result: deepEqual(leftValue, rightValue) };
     case '$ne':
@@ -183,7 +184,7 @@ const handleArrayMembership = (op, expr, ctx) => {
   const value = evaluateOperand(operands[0], ctx);
   const list = evaluateOperand(operands[1], ctx);
   if (typeOf(list) !== 'array') throw new Error(`[expressions] $in requires an array as the second argument`);
-  return { result: list.includes(value) };
+  return { result: list.some((el) => deepEqual(el, value)) };
 };
 
 const handleStringOperators = (op, expr, ctx) => {

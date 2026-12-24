@@ -593,8 +593,8 @@ const joinYears = data.aggregate([
   {
     $project: {
       name: 1,
-      joinYear: { $year: '$joinedAt' },
-      joinMonth: { $month: '$joinedAt' },
+      joinYear: { $year: { $toDate: '$joinedAt' } },
+      joinMonth: { $month: { $toDate: '$joinedAt' } },
     },
   },
   { $sort: { joinYear: 1, joinMonth: 1 } },

@@ -81,6 +81,17 @@ describe('aggregate extended', () => {
     expect(map['x'].lastId).toBe(2);
   });
 
+  test('$group $min/$max use the BSON type order for mixed values', () => {
+    const mixed = new Qar([
+      { g: 1, v: 'abc' },
+      { g: 1, v: 10 },
+      { g: 1, v: true },
+    ]);
+    const res = mixed.aggregate([{ $group: { _id: '$g', lo: { $min: '$v' }, hi: { $max: '$v' } } }]);
+    expect(res[0].lo).toBe(10);
+    expect(res[0].hi).toBe(true);
+  });
+
   test('$project expressions and $limit', () => {
     const res = items.aggregate([{ $project: { id: 1, doubled: { $multiply: ['$val', 2] } } }, { $limit: 2 }]);
     expect(res.length).toBe(2);

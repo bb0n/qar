@@ -1,4 +1,5 @@
 import { typeOf } from './typeOf.js';
+import { bsonCompare } from './compare.js';
 
 const isSafeKey = (key) => {
   return key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
@@ -64,13 +65,8 @@ const sortDocuments = (docs, spec) => {
   return docs.slice().sort((a, b) => {
     for (const k of keys) {
       const dir = spec[k] === -1 ? -1 : 1;
-      const va = objValueResolve(a, k);
-      const vb = objValueResolve(b, k);
-      if (va == null && vb == null) continue;
-      if (va == null) return -1 * dir;
-      if (vb == null) return 1 * dir;
-      if (va < vb) return -1 * dir;
-      if (va > vb) return 1 * dir;
+      const cmp = bsonCompare(objValueResolve(a, k), objValueResolve(b, k));
+      if (cmp !== 0) return cmp * dir;
     }
     return 0;
   });
