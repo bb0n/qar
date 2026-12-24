@@ -4,11 +4,11 @@ import { projectCollection } from './projection.js';
 import { typeOf } from './typeOf.js';
 
 class QueryCursor {
-  constructor(items = [], query = {}, projection = null, options = {}) {
+  constructor(items = [], query = {}, projection = null, indexManager = null) {
     this._items = items || [];
     this._query = query || {};
     this._projection = projection || null;
-    this._options = options || {};
+    this._indexManager = indexManager;
     this._sortSpec = null;
     this._skip = 0;
     this._limit = null;
@@ -36,7 +36,7 @@ class QueryCursor {
   }
 
   toArray() {
-    const queried = applyQuery(this._items, this._query, this._options);
+    const queried = applyQuery(this._items, this._query, { indexManager: this._indexManager });
     const sorted = this._sortSpec ? sortDocuments(queried, this._sortSpec) : queried;
     const skipped = this._skip && this._skip > 0 ? sorted.slice(this._skip) : sorted;
     const limited = this._limit != null ? skipped.slice(0, this._limit) : skipped;
@@ -44,8 +44,8 @@ class QueryCursor {
     return projectCollection(limited, this._projection, this._query);
   }
 
-  static from(items, query = {}, projection = null, options = {}) {
-    return new QueryCursor(items, query, projection, options);
+  static from(items, query = {}, projection = null, indexManager = null) {
+    return new QueryCursor(items, query, projection, indexManager);
   }
 }
 

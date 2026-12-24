@@ -40,6 +40,14 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $toDouble: '3.14' })).toBeCloseTo(3.14);
   });
 
+  test('$toInt and $toDouble convert booleans and numeric values, and reject non-finite numbers', () => {
+    expect(evaluateExpression({ $toInt: true })).toBe(1);
+    expect(evaluateExpression({ $toInt: false })).toBe(0);
+    expect(evaluateExpression({ $toDouble: 12.5 })).toBe(12.5);
+    expect(() => evaluateExpression({ $toInt: Infinity })).toThrow(/cannot convert/);
+    expect(() => evaluateExpression({ $toDouble: NaN })).toThrow(/cannot convert/);
+  });
+
   test('edge cases and invalid forms', () => {
     // logical combinators with wrong types
     expect(evaluateExpression({ $and: { a: 1 } })).toBe(false);
@@ -251,6 +259,12 @@ describe('expressions extensions', () => {
 
   test('evaluateExpression top-level array maps each item', () => {
     expect(evaluateExpression([null, { $add: [1, 2] }, { $eq: [1, 1] }])).toEqual([null, 3, true]);
+  });
+
+  test('evaluateExpression returns primitive non-null operands unchanged', () => {
+    expect(evaluateExpression('literal')).toBe('literal');
+    expect(evaluateExpression(42)).toBe(42);
+    expect(evaluateExpression(true)).toBe(true);
   });
 
   test('$expr $eq/$ne use deep equality for arrays and objects', () => {

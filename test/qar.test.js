@@ -52,14 +52,7 @@ describe('Qar convenience methods', () => {
     expect(q.toArray()[0].nested.x).toBe(1);
   });
 
-  test('indexed find results are deep copies', () => {
-    const source = [{ id: 1, nested: { x: 1 } }];
-    const q = new Qar(source);
-    const index = new Map([[1, source]]);
-    const res = q.find({ id: 1 }, null, { indexes: { id: index } }).toArray();
-    res[0].nested.x = 999;
-    expect(source[0].nested.x).toBe(1);
-  });
+
 
   test('findOne result is a deep copy', () => {
     const q = new Qar(items);
@@ -88,6 +81,114 @@ describe('Qar convenience methods', () => {
     expect(q.exists({ cat: 'z' })).toBe(false);
   });
 
+
+  test('createIndex accelerates direct equality and $eq lookups without changing results', () => {
+    const source = [
+      { id: 1, email: 'alice@example.com', address: { city: 'Budapest' } },
+      { id: 2, email: 'bob@example.com', address: { city: 'Vienna' } },
+      { id: 3, email: 'alice@example.com', address: { city: 'Szeged' } },
+    ];
+    const q = new Qar(source);
+
+    expect(q.createIndex({ email: 1 })).toBe('email_1');
+    expect(q.createIndex({ 'address.city': -1 })).toBe('address.city_-1');
+    expect(q.find({ email: 'alice@example.com' }).toArray()).toEqual([source[0], source[2]]);
+    expect(q.find({ email: { $eq: 'bob@example.com' } }).toArray()).toEqual([source[1]]);
+    expect(q.find({ 'address.city': 'Vienna' }).toArray()).toEqual([source[1]]);
+  });
+
+
+
+  test('single-field indexes accelerate range queries without changing source order', () => {
+    const source = [
+      { id: 1, age: 40, active: true },
+      { id: 2, age: 10, active: true },
+      { id: 3, age: 30, active: true },
+      { id: 4, age: 20, active: false },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ age: -1 });
+
+    const query = { age: { $gte: 20, $lt: 40 }, active: true };
+    const getCandidates = jest.spyOn(q._indexManager, 'getCandidates');
+
+    expect(q.find(query).toArray()).toEqual([source[2]]);
+    expect(q.count({ age: { $gte: 10, $lte: 30 } })).toBe(3);
+    expect(q.exists({ age: { $gt: 40 } })).toBe(false);
+    expect(getCandidates).toHaveBeenCalledWith(query);
+  });
+
+  test('find delegates indexed candidate selection to the Qar-owned index manager', () => {
+    const q = new Qar([{ value: 'x' }, { value: 'y' }]);
+    q.createIndex({ value: 1 });
+    const getCandidates = jest.spyOn(q._indexManager, 'getCandidates');
+
+    expect(q.find({ value: 'x' }).toArray()).toEqual([{ value: 'x' }]);
+    expect(getCandidates).toHaveBeenCalledWith({ value: 'x' });
+  });
+
+  test('indexed find results are deep copies', () => {
+    const source = [{ id: 1, nested: { value: 1 } }];
+    const q = new Qar(source);
+    q.createIndex({ id: 1 });
+
+    const result = q.find({ id: 1 }).toArray();
+    result[0].nested.value = 99;
+    expect(source[0].nested.value).toBe(1);
+  });
+
+  test('getIndexes returns MongoDB-shaped metadata without exposing internal maps', () => {
+    const q = new Qar([{ email: 'alice@example.com' }]);
+    q.createIndex({ email: 1 }, { name: 'email_lookup' });
+
+    const indexes = q.getIndexes();
+    expect(indexes).toEqual([{ v: 2, key: { email: 1 }, name: 'email_lookup' }]);
+    indexes[0].key.email = -1;
+    expect(q.getIndexes()[0].key.email).toBe(1);
+  });
+
+  test('indexes are used by findOne, count, exists, distinct and first-stage aggregate match', () => {
+    const q = new Qar([
+      { id: 1, category: 'books', price: 10 },
+      { id: 2, category: 'games', price: 20 },
+      { id: 3, category: 'books', price: 30 },
+    ]);
+    q.createIndex({ category: 1 });
+
+    expect(q.findOne({ category: 'games' })).toEqual({ id: 2, category: 'games', price: 20 });
+    expect(q.count({ category: 'books' })).toBe(2);
+    expect(q.exists({ category: 'games' })).toBe(true);
+    expect(q.distinct('price', { category: 'books' })).toEqual([10, 30]);
+    expect(q.aggregate([{ $match: { category: 'books' } }])).toEqual([
+      { id: 1, category: 'books', price: 10 },
+      { id: 3, category: 'books', price: 30 },
+    ]);
+  });
+
+  test('indexes preserve reference-based data access and can be rebuilt explicitly', () => {
+    const source = [{ id: 1, email: 'alice@example.com' }];
+    const q = new Qar(source);
+    q.createIndex({ email: 1 });
+
+    source.push({ id: 2, email: 'bob@example.com' });
+    expect(q.toArray()).toHaveLength(2);
+
+    q.dropIndex('email_1');
+    q.createIndex({ email: 1 });
+    expect(q.find({ email: 'bob@example.com' }).toArray()).toEqual([source[1]]);
+  });
+
+  test('dropIndex accepts a name or key specification and dropIndexes removes all indexes', () => {
+    const q = new Qar([{ email: 'alice@example.com', age: 30 }]);
+    q.createIndex({ email: 1 });
+    q.createIndex({ age: -1 });
+
+    expect(q.dropIndex({ email: 1 })).toEqual({ nIndexesWas: 2, ok: 1 });
+    expect(q.getIndexes()).toEqual([{ v: 2, key: { age: -1 }, name: 'age_-1' }]);
+    expect(q.dropIndexes()).toEqual({ nIndexesWas: 1, ok: 1 });
+    expect(q.getIndexes()).toEqual([]);
+  });
+
   test('distinct field variants', () => {
     const q = new Qar(items);
     // @ts-ignore
@@ -113,29 +214,9 @@ describe('Qar convenience methods', () => {
     expect(m['a']).toBe(2);
   });
 
-  test('find with index option uses index for $eq lookup', () => {
-    const items = [
-      { id: 1, v: 'x' },
-      { id: 2, v: 'y' },
-    ];
-    const index = new Map();
-    index.set('x', [items[0]]);
-    const q = new Qar(items);
-    const res = q.find({ v: 'x' }, {}, { indexes: { v: index } }).toArray();
-    expect(res).toEqual([items[0]]);
-  });
 
-  test('findOne with index option uses index', () => {
-    const items = [
-      { id: 1, v: 'x' },
-      { id: 2, v: 'y' },
-    ];
-    const index = new Map();
-    index.set('x', [items[0]]);
-    const q = new Qar(items);
-    const res = q.findOne({ v: 'x' }, {}, { indexes: { v: index } });
-    expect(res).toEqual(items[0]);
-  });
+
+
 
   test('distinct with query filter', () => {
     const items = [
@@ -146,5 +227,104 @@ describe('Qar convenience methods', () => {
     const q = new Qar(items);
     expect(q.distinct('cat', { active: true }).sort()).toEqual(['a', 'b'].sort());
     expect(q.distinct('cat', { active: false }).sort()).toEqual(['a'].sort());
+  });
+
+  test('compound indexes accelerate left-prefix equality and equality-plus-range queries', () => {
+    const source = [
+      { id: 1, tenant: 'a', status: 'active', age: 20 },
+      { id: 2, tenant: 'a', status: 'active', age: 30 },
+      { id: 3, tenant: 'b', status: 'active', age: 40 },
+      { id: 4, tenant: 'a', status: 'paused', age: 35 },
+      { id: 5, tenant: 'a', status: 'active', age: 25 },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ tenant: 1, status: 1, age: -1 });
+
+    const query = { tenant: 'a', status: 'active', age: { $gte: 25, $lt: 35 } };
+    const getCandidates = jest.spyOn(q._indexManager, 'getCandidates');
+
+    expect(q.find(query).toArray()).toEqual([source[1], source[4]]);
+    expect(q.count({ tenant: 'a' })).toBe(4);
+    expect(q.find({ status: 'active' }).toArray()).toEqual([
+      source[0], source[1], source[2], source[4],
+    ]);
+    expect(getCandidates).toHaveBeenCalledWith(query);
+    expect(q.getIndexes()).toEqual([{
+      v: 2,
+      key: { tenant: 1, status: 1, age: -1 },
+      name: 'tenant_1_status_1_age_-1',
+    }]);
+  });
+
+  test('createIndex validates unique constraints and exposes unique metadata', () => {
+    const q = new Qar([
+      { id: 1, tenant: 'a', email: 'same@example.com' },
+      { id: 2, tenant: 'b', email: 'same@example.com' },
+    ]);
+    expect(q.createIndex({ tenant: 1, email: 1 }, { unique: true })).toBe('tenant_1_email_1');
+    expect(q.getIndexes()).toEqual([{
+      v: 2,
+      key: { tenant: 1, email: 1 },
+      name: 'tenant_1_email_1',
+      unique: true,
+    }]);
+
+    const duplicate = new Qar([{ email: 'same@example.com' }, { email: 'same@example.com' }]);
+    expect(() => duplicate.createIndex({ email: 1 }, { unique: true }))
+      .toThrow(/duplicate key violates unique index/);
+    expect(duplicate.getIndexes()).toEqual([]);
+  });
+  test('sparse indexes preserve query results when fields are missing', () => {
+    const source = [
+      { id: 1 },
+      { id: 2, email: undefined },
+      { id: 3, email: null },
+      { id: 4, email: 'alice@example.com' },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ email: 1 }, { sparse: true });
+    expect(q.find({ email: null }).toArray()).toEqual([source[2]]);
+    expect(q.find({ email: undefined }).toArray()).toEqual([source[0], source[1]]);
+    expect(q.getIndexes()).toEqual([
+      { v: 2, key: { email: 1 }, name: 'email_1', sparse: true },
+    ]);
+  });
+  test('partial indexes are only used when the query includes the filter condition', () => {
+    const source = [
+      { id: 1, active: true, email: 'a@example.com' },
+      { id: 2, active: false, email: 'a@example.com' },
+      { id: 3, active: true, email: 'b@example.com' },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ email: 1 }, { partialFilterExpression: { active: true } });
+    expect(q.find({ active: true, email: 'a@example.com' }).toArray()).toEqual([source[0]]);
+    expect(q.find({ email: 'a@example.com' }).toArray()).toEqual([source[0], source[1]]);
+  });
+  test('multikey indexes preserve Qar array matching semantics', () => {
+    const source = [
+      { id: 1, tags: ['a', 'b'] },
+      { id: 2, tags: ['b', 'c'] },
+      { id: 3, tags: 'c' },
+      { id: 4, tags: ['a', 'b', 'a'] },
+      { id: 5, tags: [] },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ tags: 1 });
+    expect(q.find({ tags: { $in: ['a', 'c'] } }).toArray()).toEqual([source[0], source[1], source[2], source[3]]);
+    expect(q.find({ tags: { $all: ['a', 'b'] } }).toArray()).toEqual([source[0], source[3]]);
+    expect(q.find({ tags: 'a' }).toArray()).toEqual([]);
+    expect(q.find({ tags: { $nin: ['a'] } }).toArray()).toEqual([source[1], source[2], source[4]]);
+  });
+
+  test('multikey compound indexes retain source result order after membership scans', () => {
+    const source = [
+      { id: 1, tenant: 'a', tags: ['vip', 'active'] },
+      { id: 2, tenant: 'a', tags: ['active'] },
+      { id: 3, tenant: 'b', tags: ['vip'] },
+      { id: 4, tenant: 'a', tags: 'vip' },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ tenant: 1, tags: 1 });
+    expect(q.find({ tenant: 'a', tags: { $in: ['vip'] } }).toArray()).toEqual([source[0], source[3]]);
   });
 });
