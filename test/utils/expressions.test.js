@@ -2,9 +2,9 @@ import { evaluateExpression, evaluateOperand } from '../../src/utils/expressions
 
 describe('expressions extensions', () => {
   test('$strLenCP and $split', () => {
-    const expr = { $strLenCP: { $split: ['hello world', ' '] } };
+    const expr = { $strLenCP: { $concat: ['hello', ' ', 'world'] } };
     const res = evaluateExpression(expr);
-    expect(res).toBe(2);
+    expect(res).toBe(11);
   });
 
   test('$size and $arrayElemAt', () => {
@@ -49,35 +49,59 @@ describe('expressions extensions', () => {
   });
 
   test('edge cases and invalid forms', () => {
-    // logical combinators with wrong types
-    expect(evaluateExpression({ $and: { a: 1 } })).toBe(false);
-    expect(evaluateExpression({ $or: { a: 1 } })).toBe(false);
+    // logical combinators with wrong types throw (MongoDB parse errors)
+    expect(() => evaluateExpression({ $and: { a: 1 } })).toThrow(/\$and requires an array/);
+    expect(() => evaluateExpression({ $or: { a: 1 } })).toThrow(/\$or requires an array/);
 
-    // arithmetic/comparison with insufficient operands
-    expect(evaluateExpression({ $add: [1] })).toBe(false);
-    expect(evaluateExpression({ $lt: [1] })).toBe(false);
+    // arithmetic/comparison with insufficient operands throw
+    expect(() => evaluateExpression({ $add: [1] })).toThrow(/\$add requires an array/);
+    expect(() => evaluateExpression({ $lt: [1] })).toThrow(/\$lt requires an array/);
+    expect(() => evaluateExpression({ $lt: 'foo' })).toThrow(/\$lt requires an array/);
 
-    // membership and string helpers with invalid args
-    expect(evaluateExpression({ $in: [1] })).toBe(false);
-    expect(evaluateExpression({ $indexOfCP: ['a'] })).toBe(-1);
-    expect(evaluateExpression({ $split: ['a'] })).toEqual([]);
+    // membership and string helpers with invalid args throw
+    expect(() => evaluateExpression({ $in: [1] })).toThrow(/\$in requires an array/);
+    expect(() => evaluateExpression({ $indexOfCP: ['a'] })).toThrow(/\$indexOfCP requires an array/);
+    expect(() => evaluateExpression({ $split: ['a'] })).toThrow(/\$split requires an array/);
+    expect(evaluateExpression({ $split: [null, '-'] })).toBeNull();
+    expect(evaluateExpression({ $split: ['$missing', '-'] }, {})).toBeNull();
+    expect(evaluateExpression({ $split: [123, '-'] })).toEqual(['123']);
+    expect(() => evaluateExpression({ $split: ['a-b', ''] })).toThrow(/non-empty separator/);
 
-    // array helpers invalid forms
-    expect(evaluateExpression({ $filter: 'not-an-object' })).toEqual([]);
-    expect(evaluateExpression({ $map: 'x' })).toEqual([]);
-    expect(evaluateExpression({ $reduce: 'x' })).toBeNull();
+    // array helpers invalid forms throw
+    expect(() => evaluateExpression({ $filter: 'not-an-object' })).toThrow(/\$filter requires an object/);
+    expect(() => evaluateExpression({ $map: 'x' })).toThrow(/\$map requires an object/);
+    expect(() => evaluateExpression({ $reduce: 'x' })).toThrow(/\$reduce requires an object/);
 
-    // conditional forms
-    expect(evaluateExpression({ $cond: 'x' })).toBeNull();
-    expect(evaluateExpression({ $ifNull: 'x' })).toBe('x');
-    expect(evaluateExpression({ $switch: 'x' })).toBeNull();
+    // conditional forms throw on invalid shapes
+    expect(() => evaluateExpression({ $cond: 'x' })).toThrow(/\$cond requires/);
+    expect(() => evaluateExpression({ $ifNull: 'x' })).toThrow(/\$ifNull requires an array/);
+    expect(() => evaluateExpression({ $switch: 'x' })).toThrow(/\$switch requires an object/);
+    expect(() => evaluateExpression({ $switch: { branches: [] } })).toThrow(/could not find a matching branch/);
 
     // concat/substring invalid
-    expect(evaluateExpression({ $concat: 'x' })).toBe('');
-    expect(evaluateExpression({ $substr: ['a', 0] })).toBe('');
+    expect(() => evaluateExpression({ $concat: 'x' })).toThrow(/\$concat requires an array/);
+    expect(() => evaluateExpression({ $substr: ['a', 0] })).toThrow(/\$substr requires an array/);
+    expect(() => evaluateExpression({ $substrCP: 'hello' })).toThrow(/\$substrCP requires an array/);
 
     // toDate invalid
-    expect(evaluateExpression({ $toDate: 'not-a-date' })).toBeNull();
+    expect(() => evaluateExpression({ $toDate: 'not-a-date' })).toThrow(/cannot convert/);
+
+    // size and arrayElemAt invalid forms
+    expect(() => evaluateExpression({ $size: 'x' })).toThrow(/\$size requires an array/);
+    expect(() => evaluateExpression({ $arrayElemAt: 'x' })).toThrow(/\$arrayElemAt requires an array/);
+    expect(evaluateExpression({ $arrayElemAt: [1, 0] })).toBeUndefined();
+  });
+
+  test('$divide by zero throws and $switch without default throws', () => {
+    expect(() => evaluateExpression({ $divide: [1, 0] })).toThrow(/can't \$divide by zero/);
+    expect(() => evaluateExpression({ $switch: { branches: [{ case: false, then: 'x' }] } })).toThrow(
+      /could not find a matching branch/,
+    );
+  });
+
+  test('empty expression object evaluates to an empty literal document', () => {
+    expect(evaluateExpression({})).toEqual({});
+    expect(evaluateExpression({}, { a: 1 })).toEqual({});
   });
 
   test('$toLower and $toUpper behaviors', () => {
@@ -104,8 +128,7 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $unknown: 1 })).toThrow(/unknown operator/);
   });
 
-  test('empty expr, $not, $reduce non-array and $cond object form', () => {
-    expect(evaluateExpression({})).toBe(false);
+  test('$not, $reduce non-array and $cond object form', () => {
     expect(evaluateExpression({ $not: { $eq: [1, 1] } })).toBe(false);
     // reduce with non-array input should return initialValue
     expect(evaluateExpression({ $reduce: { input: 'x', initialValue: 5, in: { $add: ['$$value', 1] } } })).toBe(5);
@@ -187,24 +210,18 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $substr: ['hello', '1', '2'] })).toBe('el');
   });
 
-  test('null/undefined expr and evaluateOperand $$ missing, strLen/null and indexOf start fallback', () => {
+  test('null/undefined expr and evaluateOperand $$ missing, indexOf start fallback and strLen null throw', () => {
     expect(evaluateExpression(null)).toBeNull();
     expect(evaluateExpression(undefined)).toBeUndefined();
 
     // $$var missing -> undefined
     expect(evaluateOperand('$$missing', {})).toBeUndefined();
 
-    // $strLenCP with null -> 0
-    expect(evaluateExpression({ $strLenCP: null })).toBe(0);
+    // $strLenCP with null throws (MongoDB requires a string)
+    expect(() => evaluateExpression({ $strLenCP: null })).toThrow(/\$strLenCP requires a string/);
 
     // indexOf with non-numeric start falls back to 0
     expect(evaluateExpression({ $indexOfCP: ['hello', 'l', 'not-a-number'] })).toBe(2);
-  });
-
-  test('$size and $arrayElemAt invalid forms', () => {
-    expect(evaluateExpression({ $size: 'x' })).toBe(0);
-    expect(evaluateExpression({ $arrayElemAt: 'x' })).toBeUndefined();
-    expect(evaluateExpression({ $arrayElemAt: [1, 0] })).toBeUndefined();
   });
 
   test('$filter/$map/$reduce with ctx.__vars and $switch/default and toInt/toDouble fallbacks', () => {
@@ -216,8 +233,8 @@ describe('expressions extensions', () => {
       evaluateExpression({ $reduce: { input: [1, 2], initialValue: 0, in: { $add: ['$$value', '$$this'] } } }, ctx),
     ).toBe(3);
 
-    // switch with no branches/default -> null
-    expect(evaluateExpression({ $switch: { branches: [] } })).toBeNull();
+    // switch with no branches/default throws (MongoDB behavior)
+    expect(() => evaluateExpression({ $switch: { branches: [] } })).toThrow(/could not find a matching branch/);
 
     // Invalid numeric strings must not silently become zero.
     expect(() => evaluateExpression({ $toInt: 'abc' })).toThrow(/cannot convert/);
@@ -242,11 +259,11 @@ describe('expressions extensions', () => {
     );
   });
 
-  test('indexOf two-arg, filter/map input-non-array and switch without branches', () => {
+  test('indexOf two-arg, filter/map input-non-array and switch invalid forms', () => {
     expect(evaluateExpression({ $indexOfCP: ['hello', 'l'] })).toBe(2);
     expect(evaluateExpression({ $filter: { input: 'x', cond: { $eq: ['$$this', 1] } } })).toEqual([]);
     expect(evaluateExpression({ $map: { input: 'x', in: { $add: ['$$this', 1] } } })).toEqual([]);
-    expect(evaluateExpression({ $switch: {} })).toBeNull();
+    expect(() => evaluateExpression({ $switch: {} })).toThrow(/could not find a matching branch/);
   });
 
   test('object-form $cond and $switch resolve field-reference operands', () => {
@@ -322,7 +339,6 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $substrCP: ['hello', 1, 3] })).toBe('ell');
     expect(evaluateExpression({ $substrCP: ['🙂🙂🙂', 0, 2] })).toBe('🙂🙂');
     expect(evaluateExpression({ $substrCP: ['hello', 'x', 'y'] })).toBe('');
-    expect(evaluateExpression({ $substrCP: 'hello' })).toBe('');
   });
 
   test('$filter honors the limit option', () => {

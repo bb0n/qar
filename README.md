@@ -435,7 +435,7 @@ collection.find({ 'address.city': 'New York' }).toArray();
 ## Behavior Guarantees
 
 - **Deep copies:** `find().toArray()`, `findOne`, `aggregate`, `distinct` and `toArray` return fresh data. Mutating a returned result never changes the caller-owned source array.
-- **Strict validation:** unknown query, field and expression operators, unknown pipeline stages and invalid `$unwind`/`$lookup` specs throw an error, so typos fail fast instead of returning empty results. Invalid operand shapes (for example a non-array `$in` value) evaluate to no match.
+- **Strict validation:** unknown query, field and expression operators, unknown pipeline stages and invalid `$unwind`/`$lookup` specs throw an error, so typos fail fast instead of returning empty results. Invalid `$expr` operand shapes (for example a non-array `$eq` value) throw a parse-style error, matching MongoDB. Invalid query operator operands (for example a non-array `$in` value) evaluate to no match.
 - **Object equality:** embedded object conditions ignore key order and compare `undefined` values precisely.
 - **Expression equality:** `$eq`/`$ne` compare a missing field as `null` and treat `NaN` as equal to itself.
 - **Grouping and join keys:** `$group` `_id` values and `$lookup` field values are matched by type and structure, not by string coercion. `1` and `"1"` stay separate, embedded objects ignore key order and arrays compare element by element. Only plain data is supported as a key: `RegExp`, `Map`, `Set`, `BigInt`, functions and symbols throw an error.
