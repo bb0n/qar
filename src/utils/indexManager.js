@@ -66,7 +66,16 @@ const normalizeKeySpec = (keys) => {
 
   const directions = fields.map((field) => keys[field]);
   fields.forEach((field, index) => {
-    if (!field || field.startsWith('
+    if (!field || field[0] === String.fromCharCode(36) || field.split('.').some((part) => !part)) {
+      throw new TypeError('[indexManager] invalid index field path');
+    }
+    if (directions[index] !== 1 && directions[index] !== -1) {
+      throw new TypeError('[indexManager] index direction must be 1 or -1');
+    }
+  });
+
+  return { fields, directions };
+};
 
 const containsExpression = (query) => {
   if (typeOf(query) !== 'object' || query === null) return false;
