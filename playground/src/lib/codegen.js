@@ -189,10 +189,12 @@ export function jsValue(v, level = 0) {
 }
 
 // collection names become Qar instance variables; the data is not embedded — each header line points at a `<name>Data` records variable
-export function codeHeader(collections) {
+export function codeHeader(collections, used) {
   if (!collections.length) throw new StudioHint('Add at least one collection on the left to query it.');
+  const list = used ? collections.filter((c) => used.has(c.name)) : collections;
+  if (!list.length) return '';
   const lines = [`import Qar from 'qarjs';`, ''];
-  for (const c of collections) lines.push(`const ${c.name} = new Qar(${c.name}Data);`);
+  for (const c of list) lines.push(`const ${c.name} = new Qar(${c.name}Data);`);
   lines.push('');
   return lines.join('\n') + '\n';
 }
@@ -213,8 +215,12 @@ export function queryExpression(inputs) {
 }
 
 export function generateCode(collections, inputs) {
-  const call = queryExpression({ ...inputs, primary: inputs.primary || collections[0].name });
-  return `${codeHeader(collections)}const result = ${call};\n\nconsole.log(result);`;
+  const primary = inputs.primary || collections[0].name;
+  const call = queryExpression({ ...inputs, primary });
+  const used = ['records', 'grouped'].includes(inputs.goal)
+    ? new Set([primary, ...(inputs.joins || []).map((j) => j.from).filter(Boolean)])
+    : new Set([primary]);
+  return `${codeHeader(collections, used)}const result = ${call};\n\nconsole.log(result);`;
 }
 
 // if the editor holds a single expression (or a lone `return <expr>`), pull out `<expr>`
@@ -230,7 +236,8 @@ export function asExpression(code) {
 export function proCodeSnippet(collections, editorText) {
   const expr = asExpression(editorText);
   const rhs = expr ?? `(() => {\n${editorText.split('\n').map((l) => `  ${l}`).join('\n')}\n})()`;
-  return `${codeHeader(collections)}const result = ${rhs};\n\nconsole.log(result);`;
+  const used = new Set(collections.filter((c) => new RegExp(`(?<![\\w$])${c.name.replace(/\$/g, '\\$')}(?![\\w$])`).test(editorText)).map((c) => c.name));
+  return `${codeHeader(collections, used)}const result = ${rhs};\n\nconsole.log(result);`;
 }
 
 // ---------- execution (in-browser, on the real engine) ----------
