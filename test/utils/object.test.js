@@ -253,12 +253,29 @@ describe('object helpers', () => {
   });
 
   test('sortDocuments orders mixed types by the MongoDB BSON type order', () => {
-    const docs = [{ v: 'abc' }, { v: 10 }, { v: null }, { v: true }, { v: { x: 1 } }, { v: [1] }];
+    const docs = [{ v: 'abc' }, { v: 10 }, { v: null }, { v: true }, { v: { x: 1 } }];
     const sorted = sortDocuments(docs, { v: 1 }).map((d) => JSON.stringify(d.v));
-    expect(sorted).toEqual(['null', '10', '"abc"', '{"x":1}', '[1]', 'true']);
+    expect(sorted).toEqual(['null', '10', '"abc"', '{"x":1}', 'true']);
     expect(sortDocuments(docs, { v: -1 }).map((d) => JSON.stringify(d.v))).toEqual(sorted.slice().reverse());
     // missing field sorts like null, at the front in ascending order
     expect(sortDocuments([{ v: 1 }, {}], { v: 1 }).map((d) => d.v)).toEqual([undefined, 1]);
+  });
+
+  test('sortDocuments sorts array fields by their smallest or largest element', () => {
+    const docs = [{ v: [5] }, { v: [10, 0] }, { v: [2, 9] }];
+    // Ascending compares the smallest elements: 0 < 2 < 5.
+    expect(sortDocuments(docs, { v: 1 }).map((d) => JSON.stringify(d.v))).toEqual(['[10,0]', '[2,9]', '[5]']);
+    // Descending compares the largest elements: 10 > 9 > 5.
+    expect(sortDocuments(docs, { v: -1 }).map((d) => JSON.stringify(d.v))).toEqual(['[10,0]', '[2,9]', '[5]']);
+  });
+
+  test('sortDocuments places an empty array before null and missing fields', () => {
+    const docs = [{ v: null }, { v: [] }, {}, { v: [3] }];
+    expect(sortDocuments(docs, { v: 1 }).map((d) => JSON.stringify(d.v ?? null))).toEqual(['[]', 'null', 'null', '[3]']);
+    // Descending reverses everything: the empty array ends up last.
+    expect(sortDocuments(docs, { v: -1 }).map((d) => JSON.stringify(d.v ?? null))).toEqual(['[3]', 'null', 'null', '[]']);
+    // Two empty arrays compare equal and keep their relative order.
+    expect(sortDocuments([{ v: [] }, { v: [] }], { v: 1 })).toEqual([{ v: [] }, { v: [] }]);
   });
 
   describe('deepEqual', () => {
