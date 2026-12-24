@@ -33,8 +33,8 @@ Explore and build QAR queries visually or in code, with live results powered by 
     <source media="(prefers-color-scheme: dark)" srcset="docs/playground-demo-dark.gif">
     <img src="docs/playground-demo-light.gif" alt="Qar Playground demo — guided builder, code editor with autocomplete and live results" width="100%">
   </picture>
-  <br>
-  <sub>To run it locally: <code>cd playground &amp;&amp; yarn install &amp;&amp; yarn dev</code> (see the <code>playground/</code> folder).</sub>
+  <br><br>
+  <a href="https://qarplay.toviszsolt.com/" target="_blank"><strong>Open the Live QAR Playground</strong></a>
 </p>
 
 <div align="center">
