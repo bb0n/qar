@@ -97,6 +97,15 @@ describe('Qar convenience methods', () => {
     expect(q.find({ 'address.city': 'Vienna' }).toArray()).toEqual([source[1]]);
   });
 
+
+  test('find delegates indexed candidate selection to the Qar-owned index manager', () => {
+    const q = new Qar([{ value: 'x' }, { value: 'y' }]);
+    q.createIndex({ value: 1 });
+    const getCandidates = jest.spyOn(q._indexManager, 'getCandidates');
+
+    expect(q.find({ value: 'x' }).toArray()).toEqual([{ value: 'x' }]);
+    expect(getCandidates).toHaveBeenCalledWith({ value: 'x' });
+  });
   test('getIndexes returns MongoDB-shaped metadata without exposing internal maps', () => {
     const q = new Qar([{ email: 'alice@example.com' }]);
     q.createIndex({ email: 1 }, { name: 'email_lookup' });

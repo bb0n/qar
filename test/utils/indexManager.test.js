@@ -65,6 +65,28 @@ describe('IndexManager', () => {
     expect(() => manager.createIndex({ email: 1 }, { name: 'another_name' })).toThrow(/different name/);
   });
 
+
+  test('indexes boolean and date values without coercion', () => {
+    const items = [{ active: true, createdAt: new Date(0) }, { active: false, createdAt: new Date(1) }];
+    const manager = new IndexManager(items);
+    manager.createIndex({ active: 1 });
+    manager.createIndex({ createdAt: 1 });
+
+    expect(manager.getCandidates({ active: true })).toEqual([items[0]]);
+    expect(manager.getCandidates({ createdAt: new Date(1) })).toEqual([items[1]]);
+  });
+
+  test('falls back to a scan when a query value cannot be encoded as an index key', () => {
+    const manager = new IndexManager([{ value: 'x' }]);
+    manager.createIndex({ value: 1 });
+
+    expect(manager.getCandidates({ value: () => 'x' })).toBeNull();
+  });
+
+  test('accepts null options as the default index options object', () => {
+    const manager = new IndexManager([{ value: 1 }]);
+    expect(manager.createIndex({ value: 1 }, null)).toBe('value_1');
+  });
   test('validates key specifications and directions', () => {
     const manager = new IndexManager([]);
     expect(() => manager.createIndex(null)).toThrow(/plain object/);
