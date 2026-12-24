@@ -1,5 +1,5 @@
 import { applyQuery } from './applyQuery.js';
-import { evaluateExpression } from './expressions.js';
+import { evaluateExpression, evaluateOperand } from './expressions.js';
 import { deleteByPath, isPlainObject, objClone, objValueResolve, setByPath, sortDocuments } from './object.js';
 import { typeOf } from './typeOf.js';
 
@@ -44,9 +44,14 @@ const parseUnwindSpec = (source) => {
   return { path, preserveNull: !!source.preserveNullAndEmptyArrays };
 };
 
+const resolveRefString = (doc, str) => {
+  if (str.startsWith('$$')) return evaluateOperand(str, doc);
+  return objValueResolve(doc, str.slice(1));
+};
+
 const getValueFromSpec = (doc, valSpec) => {
   if (typeOf(valSpec) === 'number') return valSpec;
-  if (typeOf(valSpec) === 'string' && valSpec.startsWith('$')) return objValueResolve(doc, valSpec.slice(1));
+  if (typeOf(valSpec) === 'string' && valSpec.startsWith('$')) return resolveRefString(doc, valSpec);
   return evaluateExpression(valSpec, doc);
 };
 
@@ -163,7 +168,7 @@ const groupStage = (docs, spec) => {
       spec._id === null
         ? null
         : typeOf(spec._id) === 'string' && spec._id.startsWith('$')
-          ? objValueResolve(d, spec._id.slice(1))
+          ? resolveRefString(d, spec._id)
           : typeOf(spec._id) === 'object'
             ? evaluateExpression(spec._id, d)
             : spec._id;
@@ -191,7 +196,7 @@ const projectStage = (docs, spec) => {
           const val = objValueResolve(d, k);
           if (val !== undefined) setByPath(out, k, val, true);
         } else if (typeOf(v) === 'string' && v.startsWith('$')) {
-          const val = objValueResolve(d, v.slice(1));
+          const val = resolveRefString(d, v);
           if (val !== undefined) setByPath(out, k, val, true);
         } else if (typeOf(v) === 'object') {
           setByPath(out, k, evaluateExpression(v, d), true);

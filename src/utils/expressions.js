@@ -5,6 +5,25 @@ const MIN_OPERAND_COUNT = 2;
 const DEFAULT_INDEX = 0;
 const MIN_SUBSTR_ARGS = 3;
 
+const rootDocument = (ctx) => {
+  if (!('__vars' in ctx)) return ctx;
+  const doc = { ...ctx };
+  delete doc.__vars;
+  return doc;
+};
+
+const parseDate = (value) => {
+  if (typeOf(value) === 'string' && !/^\d{4}-\d{2}-\d{2}/.test(value))
+    throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to date`);
+  return new Date(value);
+};
+
+const localScope = (ctx, extraVars) => {
+  const localCtx = Object.assign({}, ctx);
+  localCtx.__vars = Object.assign({}, ctx && ctx.__vars ? ctx.__vars : {}, extraVars);
+  return localCtx;
+};
+
 const evaluateOperand = (operand, ctx) => {
   if (operand instanceof Date) {
     return operand;
@@ -12,8 +31,19 @@ const evaluateOperand = (operand, ctx) => {
 
   if (typeOf(operand) === 'string') {
     if (operand.startsWith('$$')) {
-      const varName = operand.slice(2);
-      return ctx && ctx.__vars ? ctx.__vars[varName] : undefined;
+      const [name, ...path] = operand.slice(2).split('.');
+      let value;
+      if (name === 'ROOT' || name === 'CURRENT') {
+        value = ctx && typeOf(ctx) === 'object' ? rootDocument(ctx) : undefined;
+      } else if (name === 'NOW' || name === 'CLUSTER_TIME') {
+        value = new Date();
+      } else if (name === 'REMOVE') {
+        value = undefined;
+      } else {
+        value = ctx && ctx.__vars ? ctx.__vars[name] : undefined;
+      }
+      if (path.length === 0) return value;
+      return value == null ? undefined : objValueResolve(value, path.join('.'));
     }
 
     if (operand.startsWith('$')) {
@@ -57,6 +87,7 @@ const handleArithmetic = (op, expr, ctx) => {
     throw new Error(`[expressions] ${op} requires an array of at least ${MIN_OPERAND_COUNT} operands`);
 
   const values = operands.map((operand) => evaluateOperand(operand, ctx));
+  if (values.some((v) => v == null)) return { result: null };
   const leftValue = values[0];
   const rightValue = values[1];
 
@@ -64,11 +95,12 @@ const handleArithmetic = (op, expr, ctx) => {
     case '$add': {
       const dates = values.filter((v) => typeOf(v) === 'date');
       if (dates.length > 1) throw new Error(`[expressions] only one date allowed in an $add expression`);
-      if (dates.length === 1) {
-        if (values.some((v) => typeOf(v) !== 'date' && typeOf(v) !== 'number'))
-          throw new Error(`[expressions] $add can only add numbers to a date`);
-        return { result: new Date(dates[0].getTime() + values.reduce((t, v) => (typeOf(v) === 'number' ? t + v : t), 0)) };
+      for (const v of values) {
+        if (typeOf(v) !== 'number' && typeOf(v) !== 'date')
+          throw new Error(`[expressions] $add only supports numeric or date types, not ${typeOf(v)}`);
       }
+      if (dates.length === 1)
+        return { result: new Date(dates[0].getTime() + values.reduce((t, v) => (typeOf(v) === 'number' ? t + v : t), 0)) };
       return { result: values.reduce((total, value) => total + value, 0) };
     }
     case '$subtract': {
@@ -76,16 +108,30 @@ const handleArithmetic = (op, expr, ctx) => {
         throw new Error(`[expressions] can't subtract a date from a number`);
       if (typeOf(leftValue) === 'date' && typeOf(rightValue) === 'number')
         return { result: new Date(leftValue.getTime() - rightValue) };
+      if (typeOf(leftValue) === 'date' && typeOf(rightValue) === 'date')
+        return { result: leftValue.getTime() - rightValue.getTime() };
+      if (typeOf(leftValue) !== 'number' || typeOf(rightValue) !== 'number')
+        throw new Error(`[expressions] can't $subtract ${typeOf(rightValue)} from ${typeOf(leftValue)}`);
       return { result: leftValue - rightValue };
     }
-    case '$multiply':
+    case '$multiply': {
+      for (const v of values) {
+        if (typeOf(v) !== 'number') throw new Error(`[expressions] $multiply only supports numeric types, not ${typeOf(v)}`);
+      }
       return { result: values.reduce((total, value) => total * value, 1) };
-    case '$divide':
+    }
+    case '$divide': {
+      if (typeOf(leftValue) !== 'number' || typeOf(rightValue) !== 'number')
+        throw new Error(`[expressions] $divide only supports numeric types`);
       if (rightValue === 0) throw new Error(`[expressions] can't $divide by zero`);
       return { result: leftValue / rightValue };
-    case '$mod':
+    }
+    case '$mod': {
+      if (typeOf(leftValue) !== 'number' || typeOf(rightValue) !== 'number')
+        throw new Error(`[expressions] $mod only supports numeric types`);
       if (rightValue === 0) throw new Error(`[expressions] can't $mod by zero`);
       return { result: leftValue % rightValue };
+    }
   }
 };
 
@@ -211,11 +257,9 @@ const handleArrayOperators = (op, expr, ctx) => {
     const cond = spec.cond;
     const limit = spec.limit !== undefined ? Number(evaluateOperand(spec.limit, ctx)) : Infinity;
     return {
-      result: input.filter((el, i) => {
-        const localCtx = Object.assign({}, el);
-        localCtx.__vars = Object.assign({}, ctx && ctx.__vars ? ctx.__vars : {}, { [as]: el, index: i });
-        return Boolean(evaluateExpression(cond, localCtx));
-      }).slice(0, Number.isFinite(limit) ? limit : undefined),
+      result: input.filter((el, i) =>
+        Boolean(evaluateExpression(cond, localScope(ctx, { [as]: el, index: i }))),
+      ).slice(0, Number.isFinite(limit) ? limit : undefined),
     };
   }
 
@@ -227,11 +271,7 @@ const handleArrayOperators = (op, expr, ctx) => {
     const as = spec.as || 'this';
     const inExpr = spec.in;
     return {
-      result: input.map((el, i) => {
-        const localCtx = Object.assign({}, el);
-        localCtx.__vars = Object.assign({}, ctx && ctx.__vars ? ctx.__vars : {}, { [as]: el, index: i });
-        return evaluateExpression(inExpr, localCtx);
-      }),
+      result: input.map((el, i) => evaluateExpression(inExpr, localScope(ctx, { [as]: el, index: i }))),
     };
   }
 
@@ -243,15 +283,11 @@ const handleArrayOperators = (op, expr, ctx) => {
     const inExpr = spec.in;
     const initial = evaluateOperand(spec.initialValue, ctx);
     return {
-      result: input.reduce((accumulator, el, i) => {
-        const localCtx = Object.assign({}, el);
-        localCtx.__vars = Object.assign({}, ctx && ctx.__vars ? ctx.__vars : {}, {
-          value: accumulator,
-          this: el,
-          index: i,
-        });
-        return evaluateExpression(inExpr, localCtx);
-      }, initial),
+      result: input.reduce(
+        (accumulator, el, i) =>
+          evaluateExpression(inExpr, localScope(ctx, { value: accumulator, this: el, index: i })),
+        initial,
+      ),
     };
   }
 
@@ -304,7 +340,7 @@ const handleDateOperators = (op, expr, ctx) => {
   if (value == null) return { result: null };
   if (typeOf(value) !== 'date' && typeOf(value) !== 'number')
     throw new Error(`[expressions] ${op} requires a date or numeric argument`);
-  const parsedDate = new Date(value);
+  const parsedDate = parseDate(value);
   if (isNaN(parsedDate.getTime())) throw new Error(`[expressions] ${op} requires a valid date`);
 
   switch (op) {
@@ -342,6 +378,15 @@ const handleConditional = (op, expr, ctx) => {
     throw new Error(`[expressions] $cond requires an array of 3 arguments or an if/then/else object`);
   }
 
+  if (op === '$let') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object' || typeOf(spec.vars) !== 'object' || spec.in === undefined)
+      throw new Error(`[expressions] $let requires an object with vars and in fields`);
+    const scope = {};
+    for (const [name, value] of Object.entries(spec.vars)) scope[name] = evaluateOperand(value, ctx);
+    return { result: evaluateExpression(spec.in, localScope(ctx, scope)) };
+  }
+
   if (op === '$ifNull') {
     const args = expr[op];
     if (typeOf(args) !== 'array')
@@ -376,7 +421,8 @@ const convertNumeric = (value, target) => {
   }
   if (typeOf(value) === 'string') {
     const text = value.trim();
-    const valid = target === 'int' ? /^[+-]?\d+$/.test(text) : text !== '';
+    const valid =
+      target === 'int' ? /^[+-]?\d+$/.test(text) : /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(text);
     const number = valid ? Number(text) : NaN;
     if (!Number.isFinite(number)) throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to ${target}`);
     return target === 'int' ? Math.trunc(number) : number;
@@ -387,12 +433,20 @@ const convertNumeric = (value, target) => {
 const handleTypeConversion = (op, expr, ctx) => {
   if (op === '$toString') {
     const value = evaluateOperand(expr[op], ctx);
-    return { result: value == null ? null : String(value) };
+    if (value == null) return { result: null };
+    if (value instanceof Date) return { result: value.toISOString() };
+    const kind = typeOf(value);
+    if (kind !== 'string' && kind !== 'number' && kind !== 'boolean')
+      throw new Error(`[expressions] $toString does not support type: ${kind}`);
+    return { result: String(value) };
   }
 
   if (op === '$toInt') {
     const value = evaluateOperand(expr[op], ctx);
-    return { result: convertNumeric(value, 'int') };
+    const result = convertNumeric(value, 'int');
+    if (result != null && (result < -2147483648 || result > 2147483647))
+      throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to int`);
+    return { result };
   }
 
   if (op === '$toDouble') {
@@ -402,14 +456,16 @@ const handleTypeConversion = (op, expr, ctx) => {
 
   if (op === '$toDate') {
     const v = evaluateOperand(expr[op], ctx);
-    const d = new Date(v);
+    if (v == null) return { result: null };
+    const d = parseDate(v);
     if (isNaN(d.getTime())) throw new Error(`[expressions] cannot convert ${JSON.stringify(v)} to date`);
     return { result: d };
   }
 
   if (op === '$toBool') {
     const value = evaluateOperand(expr[op], ctx);
-    return { result: value != null && value !== 0 && value !== false };
+    if (value == null) return { result: null };
+    return { result: value !== 0 && value !== false };
   }
 
   if (op === '$toLong') {

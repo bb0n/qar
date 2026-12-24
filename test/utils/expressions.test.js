@@ -366,9 +366,24 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $add: [d, 86400000] })).toEqual(new Date('2020-01-02T00:00:00Z'));
     expect(evaluateExpression({ $subtract: [new Date('2020-01-02T00:00:00Z'), d] })).toBe(86400000);
     expect(evaluateExpression({ $subtract: [new Date('2020-01-02T00:00:00Z'), 86400000] })).toEqual(d);
-    expect(() => evaluateExpression({ $add: [d, 'x'] })).toThrow(/can only add numbers to a date/);
+    expect(() => evaluateExpression({ $add: [d, 'x'] })).toThrow(/only supports numeric or date types, not string/);
     expect(() => evaluateExpression({ $add: [d, d] })).toThrow(/only one date allowed/);
     expect(() => evaluateExpression({ $subtract: [1, d] })).toThrow(/can't subtract a date from a number/);
+    expect(() => evaluateExpression({ $subtract: ['x', d] })).toThrow(/can't \$subtract date from string/);
+  });
+
+  test('arithmetic propagates null operands and rejects non-numeric types', () => {
+    expect(evaluateExpression({ $add: [null, 1] })).toBeNull();
+    expect(evaluateExpression({ $add: ['$missing', 1] }, {})).toBeNull();
+    expect(evaluateExpression({ $subtract: [null, 1] })).toBeNull();
+    expect(evaluateExpression({ $multiply: [2, null] })).toBeNull();
+    expect(evaluateExpression({ $divide: [null, 2] })).toBeNull();
+    expect(evaluateExpression({ $mod: [7, null] })).toBeNull();
+    expect(() => evaluateExpression({ $add: ['x', 1] })).toThrow(/\$add only supports numeric or date types, not string/);
+    expect(() => evaluateExpression({ $subtract: ['x', 1] })).toThrow(/can't \$subtract number from string/);
+    expect(() => evaluateExpression({ $multiply: ['x', 1] })).toThrow(/\$multiply only supports numeric types, not string/);
+    expect(() => evaluateExpression({ $divide: [1, 'x'] })).toThrow(/\$divide only supports numeric types/);
+    expect(() => evaluateExpression({ $mod: [7, '3'] })).toThrow(/\$mod only supports numeric types/);
   });
 
   test('date operators require a date or numeric argument', () => {
@@ -382,7 +397,7 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $toBool: 'false' })).toBe(true);
     expect(evaluateExpression({ $toBool: 0 })).toBe(false);
     expect(evaluateExpression({ $toBool: false })).toBe(false);
-    expect(evaluateExpression({ $toBool: null })).toBe(false);
+    expect(evaluateExpression({ $toBool: null })).toBe(null);
     expect(evaluateExpression({ $toLong: '1234567890123' })).toBe(1234567890123);
     expect(evaluateExpression({ $toLong: 5.9 })).toBe(5);
     expect(() => evaluateExpression({ $toLong: '9007199254740992' })).toThrow(/to long/);
@@ -448,6 +463,84 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $in: [1, 'x'] })).toThrow(/array as the second argument/);
     expect(() => evaluateExpression({ $eq: [1, 1, 1] })).toThrow(/exactly 2 operands/);
     expect(evaluateExpression({ $arrayElemAt: [null, 0] })).toBeNull();
+  });
+
+  test('system variables $$ROOT, $$CURRENT, $$NOW, $$CLUSTER_TIME and $$REMOVE', () => {
+    const doc = { a: 1, nested: { b: 2 } };
+    expect(evaluateOperand('$$ROOT', doc)).toBe(doc);
+    expect(evaluateOperand('$$CURRENT', doc)).toBe(doc);
+    expect(evaluateOperand('$$ROOT.nested.b', doc)).toBe(2);
+    expect(evaluateOperand('$$CURRENT.a', doc)).toBe(1);
+    expect(evaluateOperand('$$NOW', doc)).toBeInstanceOf(Date);
+    expect(evaluateOperand('$$CLUSTER_TIME', doc)).toBeInstanceOf(Date);
+    expect(evaluateOperand('$$REMOVE', doc)).toBeUndefined();
+    expect(evaluateOperand('$$unknownVar', doc)).toBeUndefined();
+    expect(evaluateOperand('$$unknownVar.x', doc)).toBeUndefined();
+    expect(evaluateOperand('$$ROOT')).toBeUndefined();
+    expect(evaluateOperand('$$CURRENT.nested.b')).toBeUndefined();
+    expect(evaluateOperand('$$ROOT', 5)).toBeUndefined();
+    expect(evaluateOperand('$$', doc)).toBeUndefined();
+    expect(evaluateOperand('$$unknown.nope', doc)).toBeUndefined();
+
+    // $$NOW is usable in date arithmetic
+    expect(evaluateExpression({ $subtract: ['$$NOW', { $toDate: '2020-01-01T00:00:00Z' }] }, doc)).toBeGreaterThan(0);
+  });
+
+  test('$$ROOT strips scope variables inside $filter/$map/$reduce', () => {
+    const doc = { a: 10, items: [1, 2] };
+    const mapped = evaluateExpression({ $map: { input: '$items', in: { $add: ['$$ROOT.a', '$$this'] } } }, doc);
+    expect(mapped).toEqual([11, 12]);
+  });
+
+  test('dotted variable access $$item.price works in $filter', () => {
+    const res = evaluateExpression({
+      $filter: {
+        input: [{ price: 5 }, { price: 15 }],
+        as: 'item',
+        cond: { $gt: ['$$item.price', 10] },
+      },
+    });
+    expect(res).toEqual([{ price: 15 }]);
+  });
+
+  test('$let defines user variables', () => {
+    expect(evaluateExpression({ $let: { vars: { x: 5 }, in: { $add: ['$$x', 1] } } })).toBe(6);
+    expect(evaluateExpression({ $let: { vars: { total: '$amount' }, in: { $multiply: ['$$total', 2] } } }, { amount: 21 })).toBe(42);
+
+    // $let composes with $map scope variables
+    const res = evaluateExpression({
+      $map: {
+        input: [1, 2],
+        in: { $let: { vars: { factor: 10 }, in: { $multiply: ['$$this', '$$factor'] } } },
+      },
+    });
+    expect(res).toEqual([10, 20]);
+
+    expect(() => evaluateExpression({ $let: 'x' })).toThrow(/\$let requires/);
+    expect(() => evaluateExpression({ $let: { in: 1 } })).toThrow(/\$let requires/);
+    expect(() => evaluateExpression({ $let: { vars: 1, in: 1 } })).toThrow(/\$let requires/);
+  });
+
+  test('$toString renders dates as ISO-8601', () => {
+    expect(evaluateExpression({ $toString: new Date('2020-01-01T00:00:00Z') })).toBe('2020-01-01T00:00:00.000Z');
+    expect(() => evaluateExpression({ $toString: { a: 1 } })).toThrow(/\$toString does not support type: object/);
+    expect(() => evaluateExpression({ $toString: [1] })).toThrow(/\$toString does not support type: array/);
+  });
+
+  test('$toDate only accepts ISO-formatted date strings', () => {
+    expect(evaluateExpression({ $toDate: '2020-01-01' })).toEqual(new Date('2020-01-01T00:00:00.000Z'));
+    expect(evaluateExpression({ $toDate: null })).toBe(null);
+    expect(evaluateExpression({ $toDate: '$missing' }, { other: 1 })).toBe(null);
+    expect(() => evaluateExpression({ $toDate: 'Dec 24 2026' })).toThrow(/cannot convert/);
+    expect(() => evaluateExpression({ $toDate: '2020-13-99' })).toThrow(/cannot convert/);
+  });
+
+  test('$toInt and $toDouble reject non-decimal number strings', () => {
+    expect(() => evaluateExpression({ $toInt: '0x10' })).toThrow(/cannot convert/);
+    expect(() => evaluateExpression({ $toDouble: '0x10' })).toThrow(/cannot convert/);
+    expect(evaluateExpression({ $toDouble: '1e3' })).toBe(1000);
+    expect(() => evaluateExpression({ $toInt: 3000000000 })).toThrow(/cannot convert .* to int/);
+    expect(evaluateExpression({ $toInt: 5.9 })).toBe(5);
   });
 
 });

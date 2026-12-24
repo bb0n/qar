@@ -767,4 +767,24 @@ describe('aggregate extended', () => {
     ]);
   });
 
+  test('system variables work in $project, $group and accumulators', () => {
+    const docs = [
+      { id: 1, name: 'A', nested: { score: 10 } },
+      { id: 2, name: 'B', nested: { score: 20 } },
+    ];
+
+    expect(aggregate(docs, [{ $project: { id: '$$CURRENT.id', score: '$$ROOT.nested.score' } }])).toEqual([
+      { id: 1, score: 10 },
+      { id: 2, score: 20 },
+    ]);
+
+    // $$REMOVE omits the field from $project output
+    expect(aggregate(docs, [{ $project: { id: 1, name: '$$REMOVE' } }])).toEqual([{ id: 1 }, { id: 2 }]);
+
+    expect(aggregate(docs, [{ $group: { _id: '$$ROOT.name', total: { $sum: '$$CURRENT.nested.score' } } }])).toEqual([
+      { _id: 'A', total: 10 },
+      { _id: 'B', total: 20 },
+    ]);
+  });
+
 });
