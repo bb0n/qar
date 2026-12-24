@@ -434,4 +434,62 @@ describe('IndexManager', () => {
     expect(manager.getCandidates({ email: undefined })).toBeNull();
     expect(manager.getCandidates({ email: null })).toEqual([{ id: 3, email: null }]);
   });
+  test('partial indexes contain only documents matching their filter', () => {
+    const items = [
+      { id: 1, active: true, email: 'a@example.com' },
+      { id: 2, active: false, email: 'a@example.com' },
+      { id: 3, active: true, email: 'b@example.com' },
+      { id: 4, active: true },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ email: 1 }, { partialFilterExpression: { active: true } });
+    expect(manager.getIndexes()).toEqual([
+      { v: 2, key: { email: 1 }, name: 'email_1', partialFilterExpression: { active: true } },
+    ]);
+    expect(manager.getCandidates({ active: true, email: 'a@example.com' })).toEqual([items[0]]);
+    expect(manager.getCandidates({ email: 'a@example.com' })).toBeNull();
+  });
+
+  test('partial index planner requires a provable exact filter implication', () => {
+    const manager = new IndexManager([
+      { id: 1, active: true, age: 30, email: 'a@example.com' },
+      { id: 2, active: true, age: 40, email: 'b@example.com' },
+      { id: 3, active: false, age: 50, email: 'c@example.com' },
+    ]);
+    manager.createIndex({ email: 1 }, { partialFilterExpression: { active: true, age: { $gt: 20 } } });
+    expect(manager.getCandidates({
+      active: true, age: { $gt: 20 }, email: 'a@example.com',
+    })).toEqual([{ id: 1, active: true, age: 30, email: 'a@example.com' }]);
+    expect(manager.getCandidates({ active: true, age: { $gt: 25 }, email: 'a@example.com' })).toBeNull();
+    expect(manager.getCandidates({ active: true, email: 'a@example.com' })).toBeNull();
+  });
+
+  test('unique partial indexes validate only documents inside the partial filter', () => {
+    const manager = new IndexManager([
+      { id: 1, active: true, email: 'same@example.com' },
+      { id: 2, active: false, email: 'same@example.com' },
+    ]);
+    manager.createIndex({ email: 1 }, { unique: true, partialFilterExpression: { active: true } });
+    expect(manager.getIndexes()).toEqual([
+      { v: 2, key: { email: 1 }, name: 'email_1', unique: true, partialFilterExpression: { active: true } },
+    ]);
+    const duplicate = new IndexManager([
+      { active: true, email: 'same@example.com' },
+      { active: true, email: 'same@example.com' },
+    ]);
+    expect(() => duplicate.createIndex({ email: 1 }, { unique: true, partialFilterExpression: { active: true } }))
+      .toThrow(/duplicate key violates unique index/);
+  });
+
+  test('validates partial filter definitions and prevents sparse/partial combinations', () => {
+    const manager = new IndexManager([{ active: true, email: 'a@example.com' }]);
+    expect(() => manager.createIndex({ email: 1 }, { partialFilterExpression: {} }))
+      .toThrow(/non-empty plain object/);
+    expect(() => manager.createIndex({ email: 1 }, { partialFilterExpression: { $or: [{ active: true }] } }))
+      .toThrow(/field predicates only/);
+    expect(() => manager.createIndex({ email: 1 }, { partialFilterExpression: { active: { $unknown: true } } }))
+      .toThrow(/unknown query operator/);
+    expect(() => manager.createIndex({ email: 1 }, { sparse: true, partialFilterExpression: { active: true } }))
+      .toThrow(/cannot be combined/);
+  });
 });

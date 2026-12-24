@@ -1,4 +1,5 @@
-import { isPlainObject, objValueResolve } from './object.js';
+import { applyQuery } from './applyQuery.js';
+import { isPlainObject, objClone, objValueResolve } from './object.js';
 import { typeOf } from './typeOf.js';
 
 const queryOperators = new Set([
@@ -105,6 +106,49 @@ const getEqualityValue = (condition) => {
   }
 
   return { supported: false };
+};
+
+const normalizePartialFilterExpression = (filter) => {
+  if (filter === undefined) return null;
+  if (!isPlainObject(filter) || Object.keys(filter).length === 0) {
+    throw new TypeError('[indexManager] partialFilterExpression must be a non-empty plain object');
+  }
+
+  for (const field of Object.keys(filter)) {
+    if (!field || field[0] === String.fromCharCode(36) || field.split('.').some((part) => !part)) {
+      throw new TypeError('[indexManager] partialFilterExpression must use field predicates only');
+    }
+  }
+
+  applyQuery([], filter);
+  let key;
+  try {
+    key = canonicalIndexValue(filter);
+  } catch (error) {
+    throw new TypeError('[indexManager] partialFilterExpression contains an unsupported value: ' + error.message);
+  }
+
+  return { expression: objClone(filter), key };
+};
+
+const queryImpliesPartialFilter = (query, filter) => {
+  for (const field of Object.keys(filter)) {
+    if (!Object.prototype.hasOwnProperty.call(query, field)) return false;
+
+    const queryEquality = getEqualityValue(query[field]);
+    const filterEquality = getEqualityValue(filter[field]);
+    try {
+      if (queryEquality.supported && filterEquality.supported) {
+        if (canonicalIndexValue(queryEquality.value) !== canonicalIndexValue(filterEquality.value)) return false;
+      } else if (canonicalIndexValue(query[field]) !== canonicalIndexValue(filter[field])) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return true;
 };
 
 const getRangeQuery = (condition) => {
@@ -279,19 +323,24 @@ class IndexManager {
     const normalizedOptions = options == null ? {} : options;
     if (!isPlainObject(normalizedOptions)) throw new TypeError('[indexManager] index options must be a plain object');
     const unsupportedOptions = Object.keys(normalizedOptions).filter(
-      (key) => key !== 'name' && key !== 'unique' && key !== 'sparse',
+      (key) => key !== 'name' && key !== 'unique' && key !== 'sparse' && key !== 'partialFilterExpression',
     );
     if (unsupportedOptions.length > 0) throw new Error('[indexManager] unsupported index option: ' + unsupportedOptions[0]);
     const unique = normalizedOptions.unique === undefined ? false : normalizedOptions.unique;
     const sparse = normalizedOptions.sparse === undefined ? false : normalizedOptions.sparse;
     if (typeOf(unique) !== 'boolean') throw new TypeError('[indexManager] unique option must be a boolean');
     if (typeOf(sparse) !== 'boolean') throw new TypeError('[indexManager] sparse option must be a boolean');
+    const partial = normalizePartialFilterExpression(normalizedOptions.partialFilterExpression);
+    if (sparse && partial !== null) {
+      throw new Error('[indexManager] sparse and partialFilterExpression options cannot be combined');
+    }
     const requestedName = normalizedOptions.name;
     if (requestedName !== undefined && (typeOf(requestedName) !== 'string' || !requestedName.trim())) {
       throw new TypeError('[indexManager] index name must be a non-empty string');
     }
+    const partialKey = partial?.key ?? null;
     const existing = Array.from(this._indexes.values()).find(
-      (index) => index.unique === unique && index.sparse === sparse &&
+      (index) => index.unique === unique && index.sparse === sparse && index.partialKey === partialKey &&
         index.fields.length === fields.length &&
         index.fields.every((field, position) => field === fields[position] && index.directions[position] === directions[position]),
     );
@@ -301,14 +350,19 @@ class IndexManager {
     }
     const name = requestedName || fields.map((field, position) => field + '_' + directions[position]).join('_');
     if (this._indexes.has(name)) throw new Error('[indexManager] index name already exists: ' + name);
-    const root = buildIndexTrie(this._items, fields, { normalizeMissing: unique, sparse });
+    const indexItems = partial === null ? this._items : applyQuery(this._items, partial.expression);
+    const root = buildIndexTrie(indexItems, fields, { normalizeMissing: unique, sparse });
     if (unique) assertUniqueIndex(root, fields.length, name);
-    this._indexes.set(name, { name, fields, directions, unique, sparse, root });
+    this._indexes.set(name, {
+      name, fields, directions, unique, sparse, root,
+      partialFilterExpression: partial?.expression ?? null,
+      partialKey,
+    });
     return name;
   }
 
   getIndexes() {
-    return Array.from(this._indexes.values(), ({ name, fields, directions, unique, sparse }) => {
+    return Array.from(this._indexes.values(), ({ name, fields, directions, unique, sparse, partialFilterExpression }) => {
       const description = {
         v: 2,
         key: Object.fromEntries(fields.map((field, position) => [field, directions[position]])),
@@ -316,6 +370,7 @@ class IndexManager {
       };
       if (unique) description.unique = true;
       if (sparse) description.sparse = true;
+      if (partialFilterExpression !== null) description.partialFilterExpression = objClone(partialFilterExpression);
       return description;
     });
   }
@@ -362,6 +417,8 @@ class IndexManager {
     let bestCandidates = null;
 
     for (const index of this._indexes.values()) {
+      if (index.partialFilterExpression && !queryImpliesPartialFilter(query, index.partialFilterExpression)) continue;
+
       let node = index.root;
       let usedEqualityPrefix = false;
       let candidates = null;

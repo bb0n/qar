@@ -5,8 +5,9 @@ export type AggregationExpression = Record<string, any>;
 
 export type IndexDirection = 1 | -1;
 export type IndexSpecification = Record<string, IndexDirection>;
-export type IndexOptions = { name?: string; unique?: boolean; sparse?: boolean };
-export type IndexDescription = { v: 2; key: IndexSpecification; name: string; unique?: boolean; sparse?: boolean };
+export type PartialFilterExpression = Record<string, any>;
+export type IndexOptions = { name?: string; unique?: boolean; sparse?: boolean; partialFilterExpression?: PartialFilterExpression };
+export type IndexDescription = { v: 2; key: IndexSpecification; name: string; unique?: boolean; sparse?: boolean; partialFilterExpression?: PartialFilterExpression };
 export type DropIndexResult = { nIndexesWas: number; ok: 1 };
 
 /** Type for specifying the source of a lookup. Can be a Qar instance or an array. */
@@ -395,9 +396,10 @@ declare class Qar<T = any> {
    * Compound key order is significant; usable query predicates must start at the leftmost indexed field.
    * The unique option validates duplicate key tuples when the index is built; external source mutations are not tracked.
    * The sparse option excludes documents where every indexed field path is missing.
+   * The partialFilterExpression option includes only matching documents; planner use requires an exact provable filter match.
    * The caller is responsible for rebuilding or dropping indexes after source data changes.
    * @param keys - One or more ordered field paths mapped to 1 (ascending) or -1 (descending).
-   * @param options - Supported options: custom index name, unique constraint, and sparse inclusion.
+   * @param options - Supported options: name, unique, sparse, and partialFilterExpression. Sparse and partial cannot be combined.
    * @returns The index name.
    */
   createIndex(keys: IndexSpecification, options?: IndexOptions): string;

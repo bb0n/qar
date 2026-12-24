@@ -289,4 +289,15 @@ describe('Qar convenience methods', () => {
       { v: 2, key: { email: 1 }, name: 'email_1', sparse: true },
     ]);
   });
+  test('partial indexes are only used when the query includes the filter condition', () => {
+    const source = [
+      { id: 1, active: true, email: 'a@example.com' },
+      { id: 2, active: false, email: 'a@example.com' },
+      { id: 3, active: true, email: 'b@example.com' },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ email: 1 }, { partialFilterExpression: { active: true } });
+    expect(q.find({ active: true, email: 'a@example.com' }).toArray()).toEqual([source[0]]);
+    expect(q.find({ email: 'a@example.com' }).toArray()).toEqual([source[0], source[1]]);
+  });
 });
