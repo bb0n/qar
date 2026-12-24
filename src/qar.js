@@ -1,5 +1,6 @@
 import { aggregate as runAggregate } from './utils/aggregate.js';
 import { applyQuery } from './utils/applyQuery.js';
+import { IndexManager } from './utils/indexManager.js';
 import { objClone, objValueResolve } from './utils/object.js';
 import { QueryCursor } from './utils/queryCursor.js';
 import { typeOf } from './utils/typeOf.js';
@@ -12,29 +13,46 @@ export default class Qar {
     }
     validateDatabaseLike(items, '/items');
     this._items = items;
+    this._indexManager = new IndexManager(this._items);
   }
 
-  find(query = {}, projection, options) {
-    return QueryCursor.from(this._items, query, projection, options);
+  createIndex(keys, options = {}) {
+    return this._indexManager.createIndex(keys, options);
   }
 
-  findOne(query = {}, projection, options) {
-    const res = this.find(query, projection, options).limit(1).toArray();
+  getIndexes() {
+    return this._indexManager.getIndexes();
+  }
+
+  dropIndex(index) {
+    return this._indexManager.dropIndex(index);
+  }
+
+  dropIndexes() {
+    return this._indexManager.dropIndexes();
+  }
+
+  find(query = {}, projection) {
+    return QueryCursor.from(this._items, query, projection, this._indexManager);
+  }
+
+  findOne(query = {}, projection) {
+    const res = this.find(query, projection).limit(1).toArray();
     return res.length > 0 ? res[0] : null;
   }
 
-  count(query = {}, options) {
-    return applyQuery(this._items, query, options).length;
+  count(query = {}) {
+    return applyQuery(this._items, query, { indexManager: this._indexManager }).length;
   }
 
-  exists(query = {}, options) {
-    const filtered = applyQuery(this._items, query, options);
+  exists(query = {}) {
+    const filtered = applyQuery(this._items, query, { indexManager: this._indexManager });
     return filtered.length > 0;
   }
 
-  distinct(field, query = {}, options) {
+  distinct(field, query = {}) {
     if (!field) return [];
-    const filtered = applyQuery(this._items, query, options);
+    const filtered = applyQuery(this._items, query, { indexManager: this._indexManager });
     const distinctItems = new Set();
     for (const item of filtered) {
       const itemValue =
@@ -47,7 +65,7 @@ export default class Qar {
   }
 
   aggregate(pipeline = []) {
-    return runAggregate(this._items, pipeline);
+    return runAggregate(this._items, pipeline, this._indexManager);
   }
 
   toArray() {

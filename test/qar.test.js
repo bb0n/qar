@@ -52,14 +52,7 @@ describe('Qar convenience methods', () => {
     expect(q.toArray()[0].nested.x).toBe(1);
   });
 
-  test('indexed find results are deep copies', () => {
-    const source = [{ id: 1, nested: { x: 1 } }];
-    const q = new Qar(source);
-    const index = new Map([[1, source]]);
-    const res = q.find({ id: 1 }, null, { indexes: { id: index } }).toArray();
-    res[0].nested.x = 999;
-    expect(source[0].nested.x).toBe(1);
-  });
+
 
   test('findOne result is a deep copy', () => {
     const q = new Qar(items);
@@ -88,6 +81,74 @@ describe('Qar convenience methods', () => {
     expect(q.exists({ cat: 'z' })).toBe(false);
   });
 
+
+  test('createIndex accelerates direct equality and $eq lookups without changing results', () => {
+    const source = [
+      { id: 1, email: 'alice@example.com', address: { city: 'Budapest' } },
+      { id: 2, email: 'bob@example.com', address: { city: 'Vienna' } },
+      { id: 3, email: 'alice@example.com', address: { city: 'Szeged' } },
+    ];
+    const q = new Qar(source);
+
+    expect(q.createIndex({ email: 1 })).toBe('email_1');
+    expect(q.createIndex({ 'address.city': -1 })).toBe('address.city_-1');
+    expect(q.find({ email: 'alice@example.com' }).toArray()).toEqual([source[0], source[2]]);
+    expect(q.find({ email: { $eq: 'bob@example.com' } }).toArray()).toEqual([source[1]]);
+    expect(q.find({ 'address.city': 'Vienna' }).toArray()).toEqual([source[1]]);
+  });
+
+  test('getIndexes returns MongoDB-shaped metadata without exposing internal maps', () => {
+    const q = new Qar([{ email: 'alice@example.com' }]);
+    q.createIndex({ email: 1 }, { name: 'email_lookup' });
+
+    const indexes = q.getIndexes();
+    expect(indexes).toEqual([{ v: 2, key: { email: 1 }, name: 'email_lookup' }]);
+    indexes[0].key.email = -1;
+    expect(q.getIndexes()[0].key.email).toBe(1);
+  });
+
+  test('indexes are used by findOne, count, exists, distinct and first-stage aggregate match', () => {
+    const q = new Qar([
+      { id: 1, category: 'books', price: 10 },
+      { id: 2, category: 'games', price: 20 },
+      { id: 3, category: 'books', price: 30 },
+    ]);
+    q.createIndex({ category: 1 });
+
+    expect(q.findOne({ category: 'games' })).toEqual({ id: 2, category: 'games', price: 20 });
+    expect(q.count({ category: 'books' })).toBe(2);
+    expect(q.exists({ category: 'games' })).toBe(true);
+    expect(q.distinct('price', { category: 'books' })).toEqual([10, 30]);
+    expect(q.aggregate([{ $match: { category: 'books' } }])).toEqual([
+      { id: 1, category: 'books', price: 10 },
+      { id: 3, category: 'books', price: 30 },
+    ]);
+  });
+
+  test('indexes preserve reference-based data access and can be rebuilt explicitly', () => {
+    const source = [{ id: 1, email: 'alice@example.com' }];
+    const q = new Qar(source);
+    q.createIndex({ email: 1 });
+
+    source.push({ id: 2, email: 'bob@example.com' });
+    expect(q.toArray()).toHaveLength(2);
+
+    q.dropIndex('email_1');
+    q.createIndex({ email: 1 });
+    expect(q.find({ email: 'bob@example.com' }).toArray()).toEqual([source[1]]);
+  });
+
+  test('dropIndex accepts a name or key specification and dropIndexes removes all indexes', () => {
+    const q = new Qar([{ email: 'alice@example.com', age: 30 }]);
+    q.createIndex({ email: 1 });
+    q.createIndex({ age: -1 });
+
+    expect(q.dropIndex({ email: 1 })).toEqual({ nIndexesWas: 2, ok: 1 });
+    expect(q.getIndexes()).toEqual([{ v: 2, key: { age: -1 }, name: 'age_-1' }]);
+    expect(q.dropIndexes()).toEqual({ nIndexesWas: 1, ok: 1 });
+    expect(q.getIndexes()).toEqual([]);
+  });
+
   test('distinct field variants', () => {
     const q = new Qar(items);
     // @ts-ignore
@@ -113,29 +174,9 @@ describe('Qar convenience methods', () => {
     expect(m['a']).toBe(2);
   });
 
-  test('find with index option uses index for $eq lookup', () => {
-    const items = [
-      { id: 1, v: 'x' },
-      { id: 2, v: 'y' },
-    ];
-    const index = new Map();
-    index.set('x', [items[0]]);
-    const q = new Qar(items);
-    const res = q.find({ v: 'x' }, {}, { indexes: { v: index } }).toArray();
-    expect(res).toEqual([items[0]]);
-  });
 
-  test('findOne with index option uses index', () => {
-    const items = [
-      { id: 1, v: 'x' },
-      { id: 2, v: 'y' },
-    ];
-    const index = new Map();
-    index.set('x', [items[0]]);
-    const q = new Qar(items);
-    const res = q.findOne({ v: 'x' }, {}, { indexes: { v: index } });
-    expect(res).toEqual(items[0]);
-  });
+
+
 
   test('distinct with query filter', () => {
     const items = [

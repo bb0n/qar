@@ -3,9 +3,11 @@
 /** Type used for aggregation expression values in $expr queries. */
 export type AggregationExpression = Record<string, any>;
 
-/** Index specification for query optimization. Maps field paths to Map indexes. */
-export type IndexMap = Map<any, any[]>;
-export type IndexSpec = Record<string, IndexMap>;
+export type IndexDirection = 1 | -1;
+export type IndexSpecification = Record<string, IndexDirection>;
+export type IndexOptions = { name?: string };
+export type IndexDescription = { v: 2; key: IndexSpecification; name: string };
+export type DropIndexResult = { nIndexesWas: number; ok: 1 };
 
 /** Type for specifying the source of a lookup. Can be a Qar instance or an array. */
 export type LookupFrom = Qar<any> | any[];
@@ -101,14 +103,6 @@ export type Projection<T = any> =
       [key: string]: ProjectionValue | undefined;
     })
   | null;
-
-/**
- * Options for the find method, including optional index hints for query optimization.
- */
-export type FindOptions = {
-  /** Index hints for query optimization. Maps field paths to Map-based indexes. */
-  indexes?: IndexSpec;
-};
 
 /**
  * A projection value for aggregation pipeline $project stages.
@@ -260,7 +254,6 @@ declare class QueryCursor<T = any> {
    * @param {T[]} [items] - The array of items to query. Defaults to an empty array.
    * @param {Query<T>} [query] - The query object specifying the criteria for matching items. Defaults to an empty query.
    * @param {Projection<T>} [projection] - The projection object specifying which fields to include or exclude in the results. Defaults to no projection (include all fields).
-   * @param {FindOptions} [options] - Optional find options including index hints. Defaults to no options.
    * @example
    * const items = [
    *  { name: 'Alice', age: 30 },
@@ -270,7 +263,7 @@ declare class QueryCursor<T = any> {
    * const results = q.find({ age: { $gt: 28 } }, { name: 1 }).toArray();
    * // results: [{ name: 'Alice' }]
    */
-  constructor(items?: T[], query?: Query<T>, projection?: Projection<T>, options?: FindOptions);
+  constructor(items?: T[], query?: Query<T>, projection?: Projection<T>);
 
   /**
    * Sorts the query results based on the specified sort specification.
@@ -353,7 +346,6 @@ declare class QueryCursor<T = any> {
    * @param items - The array of items to query.
    * @param query - The query object specifying the criteria for matching items.
    * @param projection - The projection object specifying which fields to include or exclude in the results.
-   * @param options - Optional find options including index hints.
    * @returns A new QueryCursor instance initialized with the provided items, query, projection, and options.
    * @example
    * const items = [
@@ -364,7 +356,7 @@ declare class QueryCursor<T = any> {
    * const results = q.find({ age: { $gt: 28 } }, { name: 1 }).toArray();
    * // results: [{ name: 'Alice' }]
    */
-  static from<T = any>(items: T[], query?: Query<T>, projection?: Projection<T>, options?: FindOptions): QueryCursor<T>;
+  static from<T = any>(items: T[], query?: Query<T>, projection?: Projection<T>): QueryCursor<T>;
 }
 
 /**
@@ -399,10 +391,30 @@ declare class Qar<T = any> {
   constructor(items?: T[]);
 
   /**
+   * Creates a single-field index used to accelerate exact-equality queries.
+   * The caller is responsible for rebuilding or dropping indexes after source data changes.
+   * @param keys - A single field path mapped to 1 (ascending) or -1 (descending).
+   * @param options - Supported option: custom index name.
+   * @returns The index name.
+   */
+  createIndex(keys: IndexSpecification, options?: IndexOptions): string;
+
+  /** Returns MongoDB-shaped descriptions of the indexes owned by this Qar instance. */
+  getIndexes(): IndexDescription[];
+
+  /**
+   * Drops an index by name or single-field key specification.
+   * @returns The number of indexes before the operation and an ok status.
+   */
+  dropIndex(index: string | IndexSpecification): DropIndexResult;
+
+  /** Drops all indexes owned by this Qar instance. */
+  dropIndexes(): DropIndexResult;
+
+  /**
    * Finds items matching the given query and projection.
    * @param query - The query object specifying the criteria for matching items.
    * @param projection - The projection object specifying which fields to include or exclude in the results.
-   * @param options - Optional find options including index hints.
    * @returns A QueryCursor that can be further refined with sorting, skipping, and limiting.
    * @example
    * const items = [
@@ -413,13 +425,12 @@ declare class Qar<T = any> {
    * const results = q.find({ age: { $gt: 28 } }, { name: 1 }).toArray();
    * // results: [{ name: 'Alice' }]
    */
-  find(query?: Query<T>, projection?: Projection<T>, options?: FindOptions): QueryCursor<T>;
+  find(query?: Query<T>, projection?: Projection<T>): QueryCursor<T>;
 
   /**
    * Finds the first item matching the given query and projection.
    * @param query - The query object specifying the criteria for matching the item.
    * @param projection - The projection object specifying which fields to include or exclude in the result.
-   * @param options - Optional find options including index hints.
    * @returns The first matching item, or null if no match is found.
    * @example
    * const items = [
@@ -430,12 +441,11 @@ declare class Qar<T = any> {
    * const result = q.findOne({ age: { $gt: 28 } }, { name: 1 });
    * // result: { name: 'Alice' }
    */
-  findOne(query?: Query<T>, projection?: Projection<T>, options?: FindOptions): T | null;
+  findOne(query?: Query<T>, projection?: Projection<T>): T | null;
 
   /**
    * Counts the number of items matching the given query.
    * @param query - The query object specifying the criteria for matching items.
-   * @param options - Optional find options including index hints.
    * @returns The count of matching items.
    * @example
    * const items = [
@@ -446,12 +456,11 @@ declare class Qar<T = any> {
    * const result = q.count({ age: { $gt: 28 } });
    * // result: 1
    */
-  count(query?: Query<T>, options?: FindOptions): number;
+  count(query?: Query<T>): number;
 
   /**
    * Checks if any items match the given query.
    * @param query - The query object specifying the criteria for matching items.
-   * @param options - Optional find options including index hints.
    * @returns True if at least one item matches the query, false otherwise.
    * @example
    * const items = [
@@ -462,13 +471,12 @@ declare class Qar<T = any> {
    * const result = q.exists({ age: { $gt: 28 } });
    * // result: true
    */
-  exists(query?: Query<T>, options?: FindOptions): boolean;
+  exists(query?: Query<T>): boolean;
 
   /**
    * Retrieves an array of distinct values for the specified field among items matching the given query.
    * @param field - The field for which to retrieve distinct values. Supports dotted paths and an optional leading '$'.
    * @param query - Optional query to filter items before retrieving distinct values.
-   * @param options - Optional find options including index hints.
    * @returns An array of distinct values for the specified field.
    * @example
    * const items = [
@@ -484,9 +492,9 @@ declare class Qar<T = any> {
    * // result: [30]
    */
   distinct<K extends keyof T>(field: K): Array<T[K]>;
-  distinct<K extends keyof T>(field: K, query: Query<T>, options?: FindOptions): Array<T[K]>;
+  distinct<K extends keyof T>(field: K, query: Query<T>): Array<T[K]>;
   distinct(field: string): any[];
-  distinct(field: string, query: Query, options?: FindOptions): any[];
+  distinct(field: string, query: Query): any[];
 
   /**
    * Performs an aggregation using the specified pipeline stages.

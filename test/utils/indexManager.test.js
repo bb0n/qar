@@ -1,0 +1,117 @@
+import { IndexManager } from '../../src/utils/indexManager.js';
+
+describe('IndexManager', () => {
+  test('builds scalar, missing, null, object, array and dotted-path entries', () => {
+    const items = [
+      { id: 1, value: 'same', nested: { city: 'Budapest' }, meta: { a: 1, b: 2 }, tags: ['a', 'b'] },
+      { id: 2, value: 'same', nested: { city: 'Vienna' }, meta: { b: 2, a: 1 }, tags: ['a', 'b'] },
+      { id: 3, value: null, nested: {}, meta: { a: 2 }, tags: [] },
+      { id: 4 },
+    ];
+    const manager = new IndexManager(items);
+
+    manager.createIndex({ value: 1 });
+    manager.createIndex({ 'nested.city': 1 });
+    manager.createIndex({ meta: 1 });
+    manager.createIndex({ tags: 1 });
+    manager.createIndex({ missing: 1 });
+
+    expect(manager.getCandidates({ value: 'same' })).toEqual([items[0], items[1]]);
+    expect(manager.getCandidates({ 'nested.city': 'Vienna' })).toEqual([items[1]]);
+    expect(manager.getCandidates({ meta: { b: 2, a: 1 } })).toEqual([items[0], items[1]]);
+    expect(manager.getCandidates({ tags: ['a', 'b'] })).toEqual([items[0], items[1]]);
+    expect(manager.getCandidates({ value: null })).toEqual([items[2]]);
+    expect(manager.getCandidates({ missing: undefined })).toEqual([items[0], items[1], items[2], items[3]]);
+  });
+
+  test('uses $eq lookups and skips non-equality conditions', () => {
+    const items = [{ value: 1 }, { value: 2 }, { value: 3 }];
+    const manager = new IndexManager(items);
+    manager.createIndex({ value: 1 });
+
+    expect(manager.getCandidates({ value: { $eq: 2 } })).toEqual([items[1]]);
+    expect(manager.getCandidates({ value: { $gt: 1 } })).toBeNull();
+    expect(manager.getCandidates({ value: { $unknown: 1 } })).toBeNull();
+    expect(manager.getCandidates({ other: 2 })).toBeNull();
+    expect(manager.getCandidates({ $or: [{ value: 1 }] })).toBeNull();
+    expect(manager.getCandidates(null)).toBeNull();
+  });
+
+  test('selects the most selective candidate set among indexed equality fields', () => {
+    const items = [
+      { a: 'x', b: 'common' },
+      { a: 'x', b: 'common' },
+      { a: 'y', b: 'rare' },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ a: 1 });
+    manager.createIndex({ b: 1 });
+
+    expect(manager.getCandidates({ a: 'x', b: 'rare' })).toEqual([items[2]]);
+    expect(manager.getCandidates({ a: 'y', b: 'missing' })).toEqual([]);
+  });
+
+  test('creates an index with a custom name and is idempotent for the same key pattern', () => {
+    const manager = new IndexManager([{ email: 'a' }]);
+
+    expect(manager.createIndex({ email: 1 }, { name: 'email_lookup' })).toBe('email_lookup');
+    expect(manager.createIndex({ email: 1 })).toBe('email_lookup');
+    expect(manager.getIndexes()).toEqual([{ v: 2, key: { email: 1 }, name: 'email_lookup' }]);
+    expect(() => manager.createIndex({ email: 1 }, { name: 'another_name' })).toThrow(/different name/);
+  });
+
+  test('validates key specifications and directions', () => {
+    const manager = new IndexManager([]);
+    expect(() => manager.createIndex(null)).toThrow(/plain object/);
+    expect(() => manager.createIndex({})).toThrow(/single-field/);
+    expect(() => manager.createIndex({ a: 1, b: 1 })).toThrow(/single-field/);
+    expect(() => manager.createIndex({ 'a..b': 1 })).toThrow(/field path/);
+    expect(() => manager.createIndex({ $field: 1 })).toThrow(/field path/);
+    expect(() => manager.createIndex({ a: 0 })).toThrow(/direction/);
+  });
+
+  test('validates options and index names', () => {
+    const manager = new IndexManager([]);
+    expect(() => manager.createIndex({ a: 1 }, [])).toThrow(/options must be a plain object/);
+    expect(() => manager.createIndex({ a: 1 }, { unique: true })).toThrow(/unsupported index option/);
+    expect(() => manager.createIndex({ a: 1 }, { name: '' })).toThrow(/non-empty string/);
+    expect(() => manager.createIndex({ a: 1 }, { name: 12 })).toThrow(/non-empty string/);
+    manager.createIndex({ a: 1 }, { name: 'custom' });
+    expect(() => manager.createIndex({ b: 1 }, { name: 'custom' })).toThrow(/name already exists/);
+  });
+
+  test('rejects unsupported and circular values while building an index', () => {
+    const unsupported = new IndexManager([{ value: () => 1 }]);
+    expect(() => unsupported.createIndex({ value: 1 })).toThrow(/unsupported index value/);
+
+    const circularValue = {};
+    circularValue.self = circularValue;
+    const circular = new IndexManager([{ value: circularValue }]);
+    expect(() => circular.createIndex({ value: 1 })).toThrow(/circular index value/);
+
+    const nonPlain = new IndexManager([{ value: new Map() }]);
+    expect(() => nonPlain.createIndex({ value: 1 })).toThrow(/non-plain object/);
+  });
+
+  test('returns an empty index list and validates missing drop targets', () => {
+    const manager = new IndexManager([]);
+    expect(manager.getIndexes()).toEqual([]);
+    expect(() => manager.dropIndex('missing_1')).toThrow(/index not found/);
+    expect(() => manager.dropIndex({ a: 1 })).toThrow(/index not found/);
+    expect(() => manager.dropIndex({})).toThrow(/single-field/);
+    expect(() => manager.dropIndex(1)).toThrow(/plain object/);
+  });
+
+  test('drops indexes by name and key pattern and clears all remaining indexes', () => {
+    const manager = new IndexManager([{ a: 1, b: 2 }]);
+    manager.createIndex({ a: 1 });
+    manager.createIndex({ b: -1 });
+
+    expect(manager.dropIndex('a_1')).toEqual({ nIndexesWas: 2, ok: 1 });
+    expect(manager.dropIndex({ b: -1 })).toEqual({ nIndexesWas: 1, ok: 1 });
+    expect(manager.dropIndexes()).toEqual({ nIndexesWas: 0, ok: 1 });
+
+    manager.createIndex({ a: -1 });
+    expect(manager.dropIndexes()).toEqual({ nIndexesWas: 1, ok: 1 });
+  });
+});

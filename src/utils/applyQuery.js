@@ -282,31 +282,9 @@ const applyQuery = (collection = [], query, options = {}) => {
     throwError('[applyQuery] $not should be an object, ignoring as combinator:', query.$not);
   }
 
-  const indexes = options && options.indexes;
-
-  if (indexes && typeOf(indexes) === 'object') {
-    const topLevelKeys = Object.keys(query).filter((k) => !['$and', '$or', '$not', '$nor'].includes(k));
-
-    if (topLevelKeys.length === 1) {
-      const key = topLevelKeys[0];
-      const condition = query[key];
-      const lookupValue =
-        typeOf(condition) !== 'object'
-          ? condition
-          : Object.prototype.hasOwnProperty.call(condition, '$eq')
-            ? condition.$eq
-            : undefined;
-
-      if (lookupValue !== undefined && indexes[key] instanceof Map) {
-        const idx = indexes[key];
-        const candidates = idx.get(lookupValue);
-        if (candidates && candidates.length) {
-          return candidates.filter((el) => matches(el, query));
-        }
-        // Index had no candidates for this value; fall through to a full scan
-        // since the index is only a hint and may be incomplete.
-      }
-    }
+  const candidates = options?.indexManager?.getCandidates?.(query);
+  if (candidates !== null && candidates !== undefined) {
+    return candidates.filter((el) => matches(el, query));
   }
 
   return dataSet.filter((el) => matches(el, query));

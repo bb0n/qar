@@ -1,4 +1,3 @@
-import Qar from '../../src/qar.js';
 import { applyQuery, matches } from '../../src/utils/applyQuery.js';
 
 describe('applyQuery', () => {
@@ -323,38 +322,11 @@ describe('applyQuery', () => {
     expect(applyQuery(a, { n: { $mod: [3, 0] } })).toEqual([a[1]]);
   });
 
-  test.concurrent('index optimization returns candidates when provided', () => {
-    const a = [
-      { id: 1, v: 'x' },
-      { id: 2, v: 'y' },
-    ];
-    const index = new Map();
-    index.set('x', [a[0]]);
-    const res = applyQuery(a, { v: 'x' }, { indexes: { v: index } });
-    expect(res).toEqual([a[0]]);
-  });
 
-  test.concurrent('index returns empty when no candidates', () => {
-    const a = [
-      { id: 1, v: 'x' },
-      { id: 2, v: 'y' },
-    ];
-    const index = new Map();
-    index.set('z', []);
-    const res = applyQuery(a, { v: 'z' }, { indexes: { v: index } });
-    expect(res).toEqual([]);
-  });
 
-  test.concurrent('index supports $eq condition lookup', () => {
-    const a = [
-      { id: 1, v: 'x' },
-      { id: 2, v: 'y' },
-    ];
-    const index = new Map();
-    index.set('x', [a[0]]);
-    const res = applyQuery(a, { v: { $eq: 'x' } }, { indexes: { v: index } });
-    expect(res).toEqual([a[0]]);
-  });
+
+
+
 
   test.concurrent('$elemMatch with non-array or primitive items returns no match', () => {
     const a1 = [{ arr: 'not-array' }];
@@ -439,16 +411,7 @@ describe('applyQuery', () => {
     expect(applyQuery(a, { n: { $mod: [5, 1] } })).toEqual([a[0]]);
   });
 
-  test.concurrent('index candidate path executed with multiple candidates', () => {
-    const a = [
-      { id: 1, v: 'x' },
-      { id: 2, v: 'x' },
-    ];
-    const index = new Map();
-    index.set('x', [a[0], a[1]]);
-    const res = applyQuery(a, { v: 'x' }, { indexes: { v: index } });
-    expect(res).toEqual([a[0], a[1]]);
-  });
+
 
   test.concurrent('$expr comparison uses field references', () => {
     const a = [
@@ -478,83 +441,24 @@ describe('applyQuery', () => {
     expect(res).toEqual([a[0]]);
   });
 
-  test.concurrent('index provided but condition has no $eq should skip index', () => {
-    const a = [
-      { id: 1, v: 1 },
-      { id: 2, v: 3 },
-    ];
-    const index = new Map();
-    index.set(1, [a[0]]);
-    // query uses a comparison operator, not $eq — index should be ignored
-    const res = applyQuery(a, { v: { $gt: 2 } }, { indexes: { v: index } });
-    expect(res).toEqual([a[1]]);
-  });
+
 
   test.concurrent('$elemMatch with empty condition object returns no match', () => {
     const a = [{ arr: [{ x: 1 }] }];
     expect(applyQuery(a, { arr: { $elemMatch: {} } })).toEqual([]);
   });
 
-  test.concurrent('explicit index lookup triggers candidate retrieval', () => {
-    const a = [{ id: 1, v: 'z' }];
-    const index = new Map();
-    index.set('z', [a[0]]);
-    const res = applyQuery(a, { v: 'z' }, { indexes: { v: index } });
-    expect(res).toEqual([a[0]]);
-  });
 
-  test.concurrent('index missing key falls back to full scan', () => {
-    const a = [{ id: 1, v: 'x' }];
-    const index = new Map(); // no entries
-    // index is only a hint; missing key must fall through to a full scan
-    const res = applyQuery(a, { v: 'x' }, { indexes: { v: index } });
-    expect(res).toEqual([a[0]]);
-  });
 
-  test.concurrent('index filtering actually filters candidates via matches', () => {
-    const a = [
-      { id: 1, v: 'x', p: 1 },
-      { id: 2, v: 'x', p: 2 },
-    ];
-    const index = new Map();
-    index.set('x', [a[0], a[1]]);
-    const res = applyQuery(a, { v: 'x', p: 1 }, { indexes: { v: index } });
-    expect(res).toEqual([a[0]]);
-  });
 
-  test.concurrent('index fallback for find when value not in index', () => {
-    const a = [
-      { id: 1, v: 'x' },
-      { id: 2, v: 'y' },
-    ];
-    const index = new Map();
-    index.set('x', [a[0]]); // 'y' is not in the index
-    // full scan fallback should still find the 'y' document
-    const res = applyQuery(a, { v: 'y' }, { indexes: { v: index } });
-    expect(res).toEqual([a[1]]);
-  });
 
-  test.concurrent('index fallback for count when value not in index', () => {
-    const a = [
-      { id: 1, v: 'x' },
-      { id: 2, v: 'y' },
-    ];
-    const index = new Map();
-    index.set('x', [a[0]]);
-    const q = new Qar(a);
-    expect(q.count({ v: 'y' }, { indexes: { v: index } })).toBe(1);
-  });
 
-  test.concurrent('index fallback for distinct when value not in index', () => {
-    const a = [
-      { id: 1, v: 'x' },
-      { id: 2, v: 'y' },
-    ];
-    const index = new Map();
-    index.set('x', [a[0]]);
-    const q = new Qar(a);
-    expect(q.distinct('v', {}, { indexes: { v: index } }).sort()).toEqual(['x', 'y'].sort());
-  });
+
+
+
+
+
+
 
   test.concurrent('$options-only condition does not throw and returns no match', () => {
     const a = [{ name: 'Alice' }];

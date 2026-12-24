@@ -29,7 +29,7 @@ Compact guidance for working in this repo (qarjs — MongoDB-style queries for p
 ## Source layout
 
 - Entry point: `src/qar.js` (default export `Qar`). Public API: `find`, `findOne`, `count`, `exists`, `distinct`, `aggregate`, `toArray`.
-- `src/utils/` holds the implementation: `applyQuery.js` (query matching), `queryCursor.js` (chainable `find` cursor: sort/skip/limit/project), `aggregate.js` (pipeline), `expressions.js` (`$expr` operators), `projection.js`, `object.js`, `typeOf.js`, `validate.js`.
+- `src/utils/` holds the implementation: `applyQuery.js` (query matching), `indexManager.js` (per-instance index construction and lookup), `queryCursor.js` (chainable `find` cursor: sort/skip/limit/project), `aggregate.js` (pipeline), `expressions.js` (`$expr` operators), `projection.js`, `object.js`, `typeOf.js`, `validate.js`.
 - Tests mirror this layout under `test/` (one `*.test.js` per source module). Keep that 1:1 mapping when adding features.
 
 ## CI
@@ -46,4 +46,4 @@ Compact guidance for working in this repo (qarjs — MongoDB-style queries for p
 - ESM-only source (`"type": "module"`). Import with extensions (e.g. `import { ... } from './utils/applyQuery.js'`).
 - `find()` returns a cursor; call `.toArray()` to execute. `findOne`/`count`/`exists`/`distinct` execute immediately.
 - `toArray()` returns a **deep copy** of the data — mutations don't leak back into the source array.
-- Index hints (`{ indexes: { field: Map } }`) only speed up top-level `$eq`/direct-equality queries in `find`/`findOne`/`count`/`exists`/`distinct`.
+- Indexes are managed per Qar instance with `createIndex()`, `getIndexes()`, `dropIndex()`, and `dropIndexes()`. They accelerate supported exact-equality predicates; callers must drop/recreate affected indexes after mutating the referenced source array or indexed fields.
