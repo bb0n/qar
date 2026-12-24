@@ -300,4 +300,31 @@ describe('Qar convenience methods', () => {
     expect(q.find({ active: true, email: 'a@example.com' }).toArray()).toEqual([source[0]]);
     expect(q.find({ email: 'a@example.com' }).toArray()).toEqual([source[0], source[1]]);
   });
+  test('multikey indexes preserve Qar array matching semantics', () => {
+    const source = [
+      { id: 1, tags: ['a', 'b'] },
+      { id: 2, tags: ['b', 'c'] },
+      { id: 3, tags: 'c' },
+      { id: 4, tags: ['a', 'b', 'a'] },
+      { id: 5, tags: [] },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ tags: 1 });
+    expect(q.find({ tags: { $in: ['a', 'c'] } }).toArray()).toEqual([source[0], source[1], source[2], source[3]]);
+    expect(q.find({ tags: { $all: ['a', 'b'] } }).toArray()).toEqual([source[0], source[3]]);
+    expect(q.find({ tags: 'a' }).toArray()).toEqual([]);
+    expect(q.find({ tags: { $nin: ['a'] } }).toArray()).toEqual([source[2], source[4]]);
+  });
+
+  test('multikey compound indexes retain source result order after membership scans', () => {
+    const source = [
+      { id: 1, tenant: 'a', tags: ['vip', 'active'] },
+      { id: 2, tenant: 'a', tags: ['active'] },
+      { id: 3, tenant: 'b', tags: ['vip'] },
+      { id: 4, tenant: 'a', tags: 'vip' },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ tenant: 1, tags: 1 });
+    expect(q.find({ tenant: 'a', tags: { $in: ['vip'] } }).toArray()).toEqual([source[0], source[3]]);
+  });
 });

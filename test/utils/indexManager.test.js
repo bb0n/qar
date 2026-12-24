@@ -492,4 +492,61 @@ describe('IndexManager', () => {
     expect(() => manager.createIndex({ email: 1 }, { sparse: true, partialFilterExpression: { active: true } }))
       .toThrow(/cannot be combined/);
   });
+  test('multikey indexes union array elements for $in and intersect them for $all', () => {
+    const items = [
+      { id: 1, tags: ['a', 'b'] },
+      { id: 2, tags: ['b', 'c'] },
+      { id: 3, tags: 'c' },
+      { id: 4, tags: ['a', 'b', 'a'] },
+      { id: 5, tags: [] },
+      { id: 6 },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ tags: 1 });
+    expect(manager.getCandidates({ tags: { $in: ['a', 'c'] } })).toEqual([items[0], items[1], items[2], items[3]]);
+    expect(manager.getCandidates({ tags: { $all: ['a', 'b'] } })).toEqual([items[0], items[3]]);
+    expect(manager.getCandidates({ tags: ['a', 'b'] })).toEqual([items[0]]);
+    expect(manager.getCandidates({ tags: { $nin: ['a'] } })).toBeNull();
+    expect(manager.getCandidates({ tags: { $all: [] } })).toBeNull();
+  });
+
+  test('compound multikey indexes support membership after an equality prefix', () => {
+    const items = [
+      { id: 1, tenant: 'a', tags: ['vip', 'active'] },
+      { id: 2, tenant: 'b', tags: ['vip'] },
+      { id: 3, tenant: 'a', tags: ['active'] },
+      { id: 4, tenant: 'a', tags: 'vip' },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ tenant: 1, tags: 1 });
+    expect(manager.getCandidates({ tenant: 'a', tags: { $in: ['vip'] } })).toEqual([items[0], items[3]]);
+    expect(manager.getCandidates({ tags: { $in: ['vip'] } })).toBeNull();
+  });
+
+  test('multikey indexes preserve direct array equality and do not accelerate range scans', () => {
+    const items = [
+      { id: 1, tags: ['a', 'b'] },
+      { id: 2, tags: ['a'] },
+      { id: 3, tags: 'a' },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ tags: 1 });
+    expect(manager.getCandidates({ tags: ['a', 'b'] })).toEqual([items[0]]);
+    expect(manager.getCandidates({ tags: { $gt: 'a' } })).toBeNull();
+  });
+
+  test('unique multikey indexes deduplicate repeated elements within a document but reject cross-document duplicates', () => {
+    const manager = new IndexManager([{ tags: ['a', 'a'] }, { tags: ['b'] }]);
+    manager.createIndex({ tags: 1 }, { unique: true });
+    const duplicate = new IndexManager([{ tags: ['a', 'b'] }, { tags: ['c', 'a'] }]);
+    expect(() => duplicate.createIndex({ tags: 1 }, { unique: true }))
+      .toThrow(/duplicate key violates unique index/);
+  });
+
+  test('compound multikey indexes reject documents with arrays in multiple indexed fields', () => {
+    const manager = new IndexManager([{ tags: ['a'], roles: ['admin'] }]);
+    expect(() => manager.createIndex({ tags: 1, roles: 1 }))
+      .toThrow(/more than one array field/);
+    expect(manager.getIndexes()).toEqual([]);
+  });
 });

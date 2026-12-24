@@ -265,32 +265,113 @@ const getRangeCandidates = (node, range) => {
 
 const getNodeDocuments = (node) => node.records.map(({ document }) => document);
 
+const collectNodeDocuments = (nodes) => {
+  const records = new Map();
+  for (const node of nodes) {
+    for (const record of node.records) records.set(record.position, record);
+  }
+  return Array.from(records.values())
+    .sort((left, right) => left.position - right.position)
+    .map(({ document }) => document);
+};
+
+const getMembershipCandidates = (node, values, operator) => {
+  if (typeOf(values) !== 'array') return [];
+  if (operator === '$all' && values.length === 0) return null;
+
+  const childNodes = [];
+  for (const value of values) {
+    let key;
+    try {
+      key = canonicalIndexValue(value);
+    } catch {
+      return null;
+    }
+    const child = node.children.get(key);
+    if (operator === '$in') {
+      if (child) childNodes.push(child);
+    } else {
+      if (!child) return [];
+      childNodes.push(child);
+    }
+  }
+
+  if (operator === '$in') return collectNodeDocuments(childNodes);
+  if (childNodes.length === 0) return null;
+
+  const intersection = new Map(childNodes[0].records.map((record) => [record.position, record]));
+  for (const child of childNodes.slice(1)) {
+    const positions = new Set(child.records.map(({ position }) => position));
+    for (const position of intersection.keys()) {
+      if (!positions.has(position)) intersection.delete(position);
+    }
+  }
+  return Array.from(intersection.values())
+    .sort((left, right) => left.position - right.position)
+    .map(({ document }) => document);
+};
+
+const getMembershipCondition = (condition) => {
+  if (typeOf(condition) !== 'object' || condition === null) return null;
+  if (Object.prototype.hasOwnProperty.call(condition, '$in')) {
+    return { operator: '$in', values: condition.$in };
+  }
+  if (Object.prototype.hasOwnProperty.call(condition, '$all')) {
+    return { operator: '$all', values: condition.$all };
+  }
+  return null;
+};
+
 const buildIndexTrie = (items, fields, options = {}) => {
   const { normalizeMissing = false, sparse = false } = options;
   const root = createTrieNode();
+  root.multikey = false;
 
   for (let position = 0; position < items.length; position++) {
     const document = items[position];
     const record = { position, document };
-    let node = root;
-
     const fieldStates = fields.map((field) => ({
       present: hasIndexField(document, field),
       value: objValueResolve(document, field),
     }));
     if (sparse && !fieldStates.some(({ present }) => present)) continue;
 
-    for (const state of fieldStates) {
-      const value = !state.present && (normalizeMissing || sparse) ? null : state.value;
-      const key = canonicalIndexValue(value);
-      if (!node.children.has(key)) {
-        const child = createTrieNode();
-        child.value = value;
-        node.children.set(key, child);
-      }
-      node = node.children.get(key);
-      node.records.push(record);
+    const arrayFields = fieldStates.filter(({ present, value }) => present && typeOf(value) === 'array').length;
+    if (arrayFields > 1) {
+      throw new Error('[indexManager] compound multikey indexes cannot index more than one array field in a document');
     }
+    if (arrayFields > 0) root.multikey = true;
+
+    const valuesByField = fieldStates.map((state) => {
+      const value = !state.present && (normalizeMissing || sparse) ? null : state.value;
+      if (typeOf(value) !== 'array') return [value];
+
+      const values = [value, ...value];
+      const seen = new Set();
+      return values.filter((entry) => {
+        const key = canonicalIndexValue(entry);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    });
+
+    const insertKeyBranches = (node, fieldIndex) => {
+      if (fieldIndex === valuesByField.length) return;
+      for (const value of valuesByField[fieldIndex]) {
+        const key = canonicalIndexValue(value);
+        if (!node.children.has(key)) {
+          const child = createTrieNode();
+          child.value = value;
+          node.children.set(key, child);
+        }
+        const child = node.children.get(key);
+        child.records.push(record);
+        insertKeyBranches(child, fieldIndex + 1);
+      }
+    };
+
+    insertKeyBranches(root, 0);
   }
 
   finalizeTrie(root);
@@ -354,7 +435,7 @@ class IndexManager {
     const root = buildIndexTrie(indexItems, fields, { normalizeMissing: unique, sparse });
     if (unique) assertUniqueIndex(root, fields.length, name);
     this._indexes.set(name, {
-      name, fields, directions, unique, sparse, root,
+      name, fields, directions, unique, sparse, multikey: root.multikey, root,
       partialFilterExpression: partial?.expression ?? null,
       partialKey,
     });
@@ -449,8 +530,21 @@ class IndexManager {
           continue;
         }
 
+        const membership = getMembershipCondition(condition);
+        if (membership) {
+          const hasUndefined = typeOf(membership.values) === 'array' && membership.values.includes(undefined);
+          if (membership.operator === '$in' && hasUndefined && (index.unique || index.sparse)) {
+            if (usedEqualityPrefix) candidates = getNodeDocuments(node);
+          } else {
+            const membershipCandidates = getMembershipCandidates(node, membership.values, membership.operator);
+            if (membershipCandidates !== null) candidates = membershipCandidates;
+            else if (usedEqualityPrefix) candidates = getNodeDocuments(node);
+          }
+          break;
+        }
+
         const range = getRangeQuery(condition);
-        if (range !== null) {
+        if (range !== null && !index.multikey) {
           candidates = getRangeCandidates(node, range);
         }
         break;
