@@ -644,4 +644,18 @@ describe('applyQuery', () => {
     expect(applyQuery(docs, { name: { $regex: '^a(?<=a)a+$' } })).toEqual([docs[0]]);
   });
 
+
+  test.concurrent('$regex complexity guard covers brace quantifiers', () => {
+    const docs = [{ name: 'aaaa' }, { name: 'aa' }, { name: 'a{,2}' }];
+
+    // Bounded and unbounded brace quantifiers are recognized after a group.
+    expect(applyQuery(docs, { name: { $regex: '^(a+){2,4}$' } })).toEqual([]);
+    expect(applyQuery(docs, { name: { $regex: '^(a+){2,}$' } })).toEqual([]);
+
+    // A valid quantifier without a quantified group is allowed.
+    expect(applyQuery(docs, { name: { $regex: '^a{2,4}$' } })).toEqual([docs[0], docs[1]]);
+
+    // An invalid quantifier-shaped sequence does not match the quantifier parser.
+    expect(applyQuery(docs, { name: { $regex: '^a{,2}$' } })).toEqual([docs[2]]);
+  });
 });
