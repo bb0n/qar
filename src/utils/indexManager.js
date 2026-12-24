@@ -168,6 +168,15 @@ const upperBound = (entries, value) => {
   return low;
 };
 
+const hasIndexField = (document, field) => {
+  let current = document;
+  for (const part of field.split('.')) {
+    if (current == null || !Object.prototype.hasOwnProperty.call(current, part)) return false;
+    current = current[part];
+  }
+  return true;
+};
+
 const createTrieNode = () => ({
   children: new Map(),
   records: [],
@@ -212,7 +221,8 @@ const getRangeCandidates = (node, range) => {
 
 const getNodeDocuments = (node) => node.records.map(({ document }) => document);
 
-const buildIndexTrie = (items, fields, normalizeMissing = false) => {
+const buildIndexTrie = (items, fields, options = {}) => {
+  const { normalizeMissing = false, sparse = false } = options;
   const root = createTrieNode();
 
   for (let position = 0; position < items.length; position++) {
@@ -220,9 +230,14 @@ const buildIndexTrie = (items, fields, normalizeMissing = false) => {
     const record = { position, document };
     let node = root;
 
-    for (const field of fields) {
-      const rawValue = objValueResolve(document, field);
-      const value = normalizeMissing && rawValue === undefined ? null : rawValue;
+    const fieldStates = fields.map((field) => ({
+      present: hasIndexField(document, field),
+      value: objValueResolve(document, field),
+    }));
+    if (sparse && !fieldStates.some(({ present }) => present)) continue;
+
+    for (const state of fieldStates) {
+      const value = !state.present && (normalizeMissing || sparse) ? null : state.value;
       const key = canonicalIndexValue(value);
       if (!node.children.has(key)) {
         const child = createTrieNode();
@@ -262,63 +277,45 @@ class IndexManager {
   createIndex(keys, options = {}) {
     const { fields, directions } = normalizeKeySpec(keys);
     const normalizedOptions = options == null ? {} : options;
-
-    if (!isPlainObject(normalizedOptions)) {
-      throw new TypeError('[indexManager] index options must be a plain object');
-    }
-
+    if (!isPlainObject(normalizedOptions)) throw new TypeError('[indexManager] index options must be a plain object');
     const unsupportedOptions = Object.keys(normalizedOptions).filter(
-      (key) => key !== 'name' && key !== 'unique',
+      (key) => key !== 'name' && key !== 'unique' && key !== 'sparse',
     );
-    if (unsupportedOptions.length > 0) {
-      throw new Error('[indexManager] unsupported index option: ' + unsupportedOptions[0]);
-    }
-
+    if (unsupportedOptions.length > 0) throw new Error('[indexManager] unsupported index option: ' + unsupportedOptions[0]);
     const unique = normalizedOptions.unique === undefined ? false : normalizedOptions.unique;
-    if (typeOf(unique) !== 'boolean') {
-      throw new TypeError('[indexManager] unique option must be a boolean');
-    }
-
+    const sparse = normalizedOptions.sparse === undefined ? false : normalizedOptions.sparse;
+    if (typeOf(unique) !== 'boolean') throw new TypeError('[indexManager] unique option must be a boolean');
+    if (typeOf(sparse) !== 'boolean') throw new TypeError('[indexManager] sparse option must be a boolean');
     const requestedName = normalizedOptions.name;
     if (requestedName !== undefined && (typeOf(requestedName) !== 'string' || !requestedName.trim())) {
       throw new TypeError('[indexManager] index name must be a non-empty string');
     }
-
     const existing = Array.from(this._indexes.values()).find(
-      (index) =>
-        index.unique === unique &&
+      (index) => index.unique === unique && index.sparse === sparse &&
         index.fields.length === fields.length &&
-        index.fields.every((field, position) =>
-          field === fields[position] && index.directions[position] === directions[position],
-        ),
+        index.fields.every((field, position) => field === fields[position] && index.directions[position] === directions[position]),
     );
     if (existing) {
-      if (requestedName !== undefined && requestedName !== existing.name) {
-        throw new Error('[indexManager] index already exists with a different name');
-      }
+      if (requestedName !== undefined && requestedName !== existing.name) throw new Error('[indexManager] index already exists with a different name');
       return existing.name;
     }
-
     const name = requestedName || fields.map((field, position) => field + '_' + directions[position]).join('_');
-    if (this._indexes.has(name)) {
-      throw new Error('[indexManager] index name already exists: ' + name);
-    }
-
-    const root = buildIndexTrie(this._items, fields, unique);
+    if (this._indexes.has(name)) throw new Error('[indexManager] index name already exists: ' + name);
+    const root = buildIndexTrie(this._items, fields, { normalizeMissing: unique, sparse });
     if (unique) assertUniqueIndex(root, fields.length, name);
-
-    this._indexes.set(name, { name, fields, directions, unique, root });
+    this._indexes.set(name, { name, fields, directions, unique, sparse, root });
     return name;
   }
 
   getIndexes() {
-    return Array.from(this._indexes.values(), ({ name, fields, directions, unique }) => {
+    return Array.from(this._indexes.values(), ({ name, fields, directions, unique, sparse }) => {
       const description = {
         v: 2,
         key: Object.fromEntries(fields.map((field, position) => [field, directions[position]])),
         name,
       };
       if (unique) description.unique = true;
+      if (sparse) description.sparse = true;
       return description;
     });
   }
@@ -376,6 +373,7 @@ class IndexManager {
         const equality = getEqualityValue(condition);
 
         if (equality.supported) {
+          if (equality.value === undefined && (index.unique || index.sparse)) break;
           let key;
           try {
             key = canonicalIndexValue(index.unique && equality.value === undefined ? null : equality.value);

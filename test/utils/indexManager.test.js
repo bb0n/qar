@@ -187,10 +187,11 @@ describe('IndexManager', () => {
   test('validates options and index names', () => {
     const manager = new IndexManager([]);
     expect(() => manager.createIndex({ a: 1 }, [])).toThrow(/options must be a plain object/);
-    expect(() => manager.createIndex({ a: 1 }, { sparse: true })).toThrow(/unsupported index option/);
+    expect(() => manager.createIndex({ a: 1 }, { hidden: true })).toThrow(/unsupported index option/);
     expect(() => manager.createIndex({ a: 1 }, { name: '' })).toThrow(/non-empty string/);
     expect(() => manager.createIndex({ a: 1 }, { name: 12 })).toThrow(/non-empty string/);
     expect(() => manager.createIndex({ a: 1 }, { unique: 'yes' })).toThrow(/unique option must be a boolean/);
+    expect(() => manager.createIndex({ a: 1 }, { sparse: 'yes' })).toThrow(/sparse option must be a boolean/);
     manager.createIndex({ a: 1 }, { name: 'custom' });
     expect(() => manager.createIndex({ b: 1 }, { name: 'custom' })).toThrow(/name already exists/);
   });
@@ -354,7 +355,7 @@ describe('IndexManager', () => {
 
     const missingOnly = new IndexManager([{ id: 1 }]);
     missingOnly.createIndex({ email: 1 }, { unique: true });
-    expect(missingOnly.getCandidates({ email: undefined })).toEqual([{ id: 1 }]);
+    expect(missingOnly.getCandidates({ email: undefined })).toBeNull();
     expect(missingOnly.getCandidates({ email: null })).toEqual([{ id: 1 }]);
   });
 
@@ -369,5 +370,68 @@ describe('IndexManager', () => {
     ]);
     expect(() => manager.dropIndex({ email: 1 })).toThrow(/multiple indexes match/);
     expect(manager.dropIndex('email_unique')).toEqual({ nIndexesWas: 2, ok: 1 });
+  });
+  test('sparse indexes omit missing paths but retain explicit undefined and null', () => {
+    const items = [
+      { id: 1 },
+      { id: 2, email: undefined },
+      { id: 3, email: null },
+      { id: 4, profile: {} },
+      { id: 5, profile: { email: undefined } },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ email: 1 }, { sparse: true });
+    manager.createIndex({ 'profile.email': 1 }, { sparse: true });
+    expect(manager.getIndexes()).toEqual([
+      { v: 2, key: { email: 1 }, name: 'email_1', sparse: true },
+      { v: 2, key: { 'profile.email': 1 }, name: 'profile.email_1', sparse: true },
+    ]);
+    expect(manager.getCandidates({ email: null })).toEqual([items[2]]);
+    expect(manager.getCandidates({ email: undefined })).toBeNull();
+    expect(manager.getCandidates({ 'profile.email': undefined })).toBeNull();
+    expect(manager.getCandidates({ 'profile.email': null })).toEqual([]);
+  });
+
+  test('sparse compound indexes include a document when at least one indexed path exists', () => {
+    const items = [
+      { id: 1 },
+      { id: 2, tenant: 'a' },
+      { id: 3, status: 'active' },
+      { id: 4, tenant: 'a', status: 'active' },
+      { id: 5, tenant: null },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ tenant: 1, status: 1 }, { sparse: true });
+    expect(manager.getCandidates({ tenant: 'a' })).toEqual([items[1], items[3]]);
+    expect(manager.getCandidates({ status: 'active' })).toBeNull();
+    expect(manager.getCandidates({ tenant: null })).toEqual([items[2], items[4]]);
+  });
+
+  test('unique sparse indexes enforce uniqueness only among indexed documents', () => {
+    const manager = new IndexManager([{ id: 1 }, { id: 2 }, { id: 3, email: 'same@example.com' }]);
+    manager.createIndex({ email: 1 }, { unique: true, sparse: true });
+    expect(manager.getIndexes()).toEqual([
+      { v: 2, key: { email: 1 }, name: 'email_1', unique: true, sparse: true },
+    ]);
+    const duplicatePresent = new IndexManager([
+      { id: 1, email: 'same@example.com' },
+      { id: 2, email: 'same@example.com' },
+      { id: 3 },
+    ]);
+    expect(() => duplicatePresent.createIndex({ email: 1 }, { unique: true, sparse: true }))
+      .toThrow(/duplicate key violates unique index/);
+    const duplicateMissingInCompound = new IndexManager([
+      { id: 1, tenant: 'a' },
+      { id: 2, tenant: 'a' },
+    ]);
+    expect(() => duplicateMissingInCompound.createIndex({ tenant: 1, email: 1 }, { unique: true, sparse: true }))
+      .toThrow(/duplicate key violates unique index/);
+  });
+
+  test('unique sparse indexes keep missing and explicit undefined semantics distinct', () => {
+    const manager = new IndexManager([{ id: 1 }, { id: 2, email: undefined }, { id: 3, email: null }]);
+    manager.createIndex({ email: 1 }, { unique: true, sparse: true });
+    expect(manager.getCandidates({ email: undefined })).toBeNull();
+    expect(manager.getCandidates({ email: null })).toEqual([{ id: 3, email: null }]);
   });
 });

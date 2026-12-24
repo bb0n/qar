@@ -274,4 +274,19 @@ describe('Qar convenience methods', () => {
       .toThrow(/duplicate key violates unique index/);
     expect(duplicate.getIndexes()).toEqual([]);
   });
+  test('sparse indexes preserve query results when fields are missing', () => {
+    const source = [
+      { id: 1 },
+      { id: 2, email: undefined },
+      { id: 3, email: null },
+      { id: 4, email: 'alice@example.com' },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ email: 1 }, { sparse: true });
+    expect(q.find({ email: null }).toArray()).toEqual([source[2]]);
+    expect(q.find({ email: undefined }).toArray()).toEqual([source[0], source[1]]);
+    expect(q.getIndexes()).toEqual([
+      { v: 2, key: { email: 1 }, name: 'email_1', sparse: true },
+    ]);
+  });
 });

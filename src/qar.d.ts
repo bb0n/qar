@@ -5,8 +5,8 @@ export type AggregationExpression = Record<string, any>;
 
 export type IndexDirection = 1 | -1;
 export type IndexSpecification = Record<string, IndexDirection>;
-export type IndexOptions = { name?: string; unique?: boolean };
-export type IndexDescription = { v: 2; key: IndexSpecification; name: string; unique?: boolean };
+export type IndexOptions = { name?: string; unique?: boolean; sparse?: boolean };
+export type IndexDescription = { v: 2; key: IndexSpecification; name: string; unique?: boolean; sparse?: boolean };
 export type DropIndexResult = { nIndexesWas: number; ok: 1 };
 
 /** Type for specifying the source of a lookup. Can be a Qar instance or an array. */
@@ -394,9 +394,10 @@ declare class Qar<T = any> {
    * Creates a single-field or compound index used to accelerate equality-prefix and scalar range queries.
    * Compound key order is significant; usable query predicates must start at the leftmost indexed field.
    * The unique option validates duplicate key tuples when the index is built; external source mutations are not tracked.
+   * The sparse option excludes documents where every indexed field path is missing.
    * The caller is responsible for rebuilding or dropping indexes after source data changes.
    * @param keys - One or more ordered field paths mapped to 1 (ascending) or -1 (descending).
-   * @param options - Supported options: custom index name and unique constraint.
+   * @param options - Supported options: custom index name, unique constraint, and sparse inclusion.
    * @returns The index name.
    */
   createIndex(keys: IndexSpecification, options?: IndexOptions): string;
