@@ -1,12 +1,11 @@
-<pre align="center">
- ██████╗  █████╗ ██████╗
-██╔═══██╗██╔══██╗██╔══██╗
-██║   ██║███████║██████╔╝
-██║▄▄ ██║██╔══██║██╔══██╗
-╚██████╔╝██║  ██║██║  ██║
- ╚══▀▀═╝ ╚═╝  ╚═╝╚═╝  ╚═╝
+<p align="center">
+  <img src="docs/logo.svg" alt="Qar logo" width="96">
+</p>
+<p align="center">
+<strong>
 -=| MongoDB-style queries for plain JavaScript arrays. |=-
-</pre>
+</strong>
+</p>
 
 <div align="center">
 
@@ -16,11 +15,35 @@
 
 MongoDB-style queries for plain JavaScript arrays. Simple, lightweight, and perfect for JS Apps, static sites, and JSON data.
 
+## Interactive Playground
+
+Explore and build QAR queries visually or in code, with live results powered by the real `qarjs` engine running locally in your browser.
+
+</div>
+
+- **Guided builder** — combine filters (`$and` / `$or`, `$expr`, `$elemMatch`, regex, nested paths), grouping & accumulators, computed columns, and multi-collection `$lookup` / `$unwind` joins with point-and-click controls.
+- **Query editor with code completion** — autocomplete for your collections' field paths, `$` operators and QAR methods (`Ctrl+Space`), an _Insert field_ picker, and Prettier formatting (`Shift+Alt+F`).
+- **Instant live results** — every edit runs immediately and renders in a Table or JSON view with row counts and execution time.
+- **Two-way code generation** — generate runnable `qarjs` JavaScript from visual queries and hand them off via _Edit in code_, or copy the snippet into your project.
+- **Flexible data & examples** — load your own JSON collections, toggle individual columns (including nested fields), and start from curated presets in both modes.
+- **Comfortable workspace** — light and dark themes, resizable panes, and schema-aware field suggestions.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/playground-demo-dark.gif">
+    <img src="docs/playground-demo-light.gif" alt="Qar Playground demo — guided builder, code editor with autocomplete and live results" width="100%">
+  </picture>
+  <br>
+  <sub>To run it locally: <code>cd playground &amp;&amp; yarn install &amp;&amp; yarn dev</code> (see the <code>playground/</code> folder).</sub>
+</p>
+
+<div align="center">
+
 ## Table of Contents
 
 **General**
 
-[Why&nbsp;Qar?](#why-qar) ▪ [Use&nbsp;Cases](#use-cases) ▪ [Installation](#installation) ▪ [Quick&nbsp;Start](#quick-start)
+[Playground](#interactive-playground) ▪ [Why&nbsp;Qar?](#why-qar) ▪ [Use&nbsp;Cases](#use-cases) ▪ [Installation](#installation) ▪ [Quick&nbsp;Start](#quick-start)
 
 **API Reference**
 
@@ -206,7 +229,6 @@ users.findOne({ name: 'Alice' });
 
 users.findOne({ role: 'admin' }, { name: 1, email: 1 });
 // => { name: 'Bob', email: 'bob@example.com' }
-
 ```
 
 #### `count(query)`
@@ -216,7 +238,6 @@ Returns the number of objects matching the query.
 ```javascript
 users.count({ role: 'admin' });
 // => 1
-
 ```
 
 #### `exists(query)`
@@ -226,7 +247,6 @@ Returns `true` if at least one object matches the query, `false` otherwise.
 ```javascript
 users.exists({ age: { $lt: 18 } });
 // => false
-
 ```
 
 #### `distinct(field, query?)`
@@ -248,7 +268,6 @@ users.distinct('address.city');
 // $field syntax (leading $)
 users.distinct('$role');
 // => ['user', 'admin']
-
 ```
 
 #### `aggregate(pipeline)`
@@ -407,13 +426,15 @@ samples.aggregate([{ $project: { pH: { $multiply: [-1, { $log10: '$h3o' }] } } }
 
 ```javascript
 // Compose and test bit flags stored as integers
-features.aggregate([{
-  $project: {
-    read: { $toBool: { $bitAnd: ['$flags', 4] } },
-    write: { $toBool: { $bitAnd: ['$flags', 2] } },
-    all: { $toBool: { $bitAnd: [{ $bitOr: ['$flags', 6] }, 6] } },
+features.aggregate([
+  {
+    $project: {
+      read: { $toBool: { $bitAnd: ['$flags', 4] } },
+      write: { $toBool: { $bitAnd: ['$flags', 2] } },
+      all: { $toBool: { $bitAnd: [{ $bitOr: ['$flags', 6] }, 6] } },
+    },
   },
-}]);
+]);
 
 // Flip a flag: $bitNot 2 -> -3
 features.aggregate([{ $project: { flipped: { $bitXor: ['$flags', 2] } } }]);
@@ -489,34 +510,46 @@ posts.aggregate([{ $project: { shared: { $setIntersection: ['$tags', '$featuredT
 posts.find({ $expr: { $eq: [{ $year: { $toDate: '$publishDate' } }, 2024] } });
 
 // Format a date, and parse one back
-posts.aggregate([{
-  $project: {
-    day: { $dateToString: { format: '%Y-%m-%d', date: { $toDate: '$publishDate' } } },
+posts.aggregate([
+  {
+    $project: {
+      day: { $dateToString: { format: '%Y-%m-%d', date: { $toDate: '$publishDate' } } },
+    },
   },
-}]);
+]);
 
 // Parse log strings, keeping the raw value when parsing fails
-logs.aggregate([{
-  $project: { at: { $dateFromString: { dateString: '$timestamp', onError: '$timestamp' } } },
-}]);
+logs.aggregate([
+  {
+    $project: { at: { $dateFromString: { dateString: '$timestamp', onError: '$timestamp' } } },
+  },
+]);
 
 // Expected delivery 5 days after the order was placed
-orders.aggregate([{
-  $project: { dueDate: { $dateAdd: { startDate: { $toDate: '$createdAt' }, unit: 'day', amount: 5 } } },
-}]);
+orders.aggregate([
+  {
+    $project: { dueDate: { $dateAdd: { startDate: { $toDate: '$createdAt' }, unit: 'day', amount: 5 } } },
+  },
+]);
 
 // Group revenue by week, truncating timestamps to the week start
-orders.aggregate([{
-  $group: {
-    _id: { week: { $dateTrunc: { date: { $toDate: '$createdAt' }, unit: 'week' } } },
-    total: { $sum: '$amount' },
+orders.aggregate([
+  {
+    $group: {
+      _id: { week: { $dateTrunc: { date: { $toDate: '$createdAt' }, unit: 'week' } } },
+      total: { $sum: '$amount' },
+    },
   },
-}]);
+]);
 
 // Days between placing and shipping
-orders.aggregate([{
-  $project: { days: { $dateDiff: { startDate: { $toDate: '$createdAt' }, endDate: { $toDate: '$shippedAt' }, unit: 'day' } } },
-}]);
+orders.aggregate([
+  {
+    $project: {
+      days: { $dateDiff: { startDate: { $toDate: '$createdAt' }, endDate: { $toDate: '$shippedAt' }, unit: 'day' } },
+    },
+  },
+]);
 ```
 
 #### Conditional
@@ -550,17 +583,19 @@ users.find({
 });
 
 // $convert with type name or BSON type number, onNull/onError fallbacks
-orders.aggregate([{
-  $project: {
-    total: { $convert: { input: '$qty', to: 'int', onNull: 0 } },
-    label: { $convert: { input: '$item', to: 2 } },
+orders.aggregate([
+  {
+    $project: {
+      total: { $convert: { input: '$qty', to: 'int', onNull: 0 } },
+      label: { $convert: { input: '$item', to: 2 } },
+    },
   },
-}]);
+]);
 ```
 
-// $type reports the value's type
-users.find({ $expr: { $eq: [{ $type: '$expiredAt' }, 'date'] } });
-```
+// $type reports the value's type users.find({ $expr: { $eq: [{ $type: '$expiredAt' }, 'date'] } });
+
+````
 
 #### Documents
 
@@ -586,25 +621,26 @@ inventory.aggregate([
   { $project: { doc: { $setField: { field: 'price.usd', input: '$$ROOT', value: '$price' } } } },
   { $project: { doc: { $unsetField: { field: 'price', input: '$doc' } } } },
 ]);
-```
+````
 
 #### Variables
 
 Inside `$expr` you can use MongoDB's system variables and define your own with `$let`. Dotted access works on all of them (`$$item.price`, `$$ROOT.user.name`).
 
-| Variable | Value |
-| --- | --- |
-| `$$ROOT` | The full document being processed |
-| `$$CURRENT` | Same as `$$ROOT` (the document being processed) |
-| `$$NOW` | The current time as a `Date` |
-| `$$CLUSTER_TIME` | The current time as a `Date` |
-| `$$REMOVE` | `undefined` — useful to conditionally omit a field in `$project` |
+| Variable         | Value                                                            |
+| ---------------- | ---------------------------------------------------------------- |
+| `$$ROOT`         | The full document being processed                                |
+| `$$CURRENT`      | Same as `$$ROOT` (the document being processed)                  |
+| `$$NOW`          | The current time as a `Date`                                     |
+| `$$CLUSTER_TIME` | The current time as a `Date`                                     |
+| `$$REMOVE`       | `undefined` — useful to conditionally omit a field in `$project` |
 
 ```javascript
 // $let computes a value once and reuses it inside "in"
 products.find({
   $expr: {
-    $lt: [{ $let: { vars: { price: '$price' }, in: { $multiply: ['$$price', 0.9] } } }, 100] },
+    $lt: [{ $let: { vars: { price: '$price' }, in: { $multiply: ['$$price', 0.9] } } }, 100],
+  },
 });
 ```
 
@@ -695,17 +731,17 @@ collection.find({ 'address.city': 'New York' }).toArray();
 
 Qar fails fast: shapes that MongoDB rejects throw an error instead of silently returning empty or wrong results.
 
-| Situation | What happens |
-| --- | --- |
-| Unknown query / projection / expression operator | Throws (typo safety) |
-| Unknown aggregation pipeline stage | Throws |
-| Invalid `$unwind` or `$lookup` spec | Throws |
-| Invalid `$expr` operand shape (e.g. non-array `$eq` value) | Throws, like MongoDB |
-| Non-numeric operand in `$add` / `$subtract` / `$multiply` / `$divide` / `$mod` | Throws, like MongoDB |
-| `$divide` or `$mod` by zero | Throws |
-| Unsupported input in `$toDate` / `$toInt` / `$toString` / … | Throws, like MongoDB's `$convert` |
-| Invalid query operator operand (e.g. non-array `$in` value) | Evaluates to no match |
-| `null` / missing input in `$to*` conversions | Returns `null`, like `$convert` |
+| Situation                                                                      | What happens                      |
+| ------------------------------------------------------------------------------ | --------------------------------- |
+| Unknown query / projection / expression operator                               | Throws (typo safety)              |
+| Unknown aggregation pipeline stage                                             | Throws                            |
+| Invalid `$unwind` or `$lookup` spec                                            | Throws                            |
+| Invalid `$expr` operand shape (e.g. non-array `$eq` value)                     | Throws, like MongoDB              |
+| Non-numeric operand in `$add` / `$subtract` / `$multiply` / `$divide` / `$mod` | Throws, like MongoDB              |
+| `$divide` or `$mod` by zero                                                    | Throws                            |
+| Unsupported input in `$toDate` / `$toInt` / `$toString` / …                    | Throws, like MongoDB's `$convert` |
+| Invalid query operator operand (e.g. non-array `$in` value)                    | Evaluates to no match             |
+| `null` / missing input in `$to*` conversions                                   | Returns `null`, like `$convert`   |
 
 ```javascript
 // This throws — '$multipy' is not a known operator (typo safety)
@@ -806,10 +842,10 @@ users.createIndex({ tenantId: 1, active: 1, age: -1 });
 Indexes are managed per instance with:
 
 ```javascript
-users.getIndexes();                                 // list existing indexes
-users.dropIndex('email_1');                         // drop by index name
+users.getIndexes(); // list existing indexes
+users.dropIndex('email_1'); // drop by index name
 users.dropIndex({ tenantId: 1, active: 1, age: -1 }); // drop by key pattern
-users.dropIndexes();                                // drop all indexes
+users.dropIndexes(); // drop all indexes
 ```
 
 ### Index Options
@@ -819,10 +855,7 @@ users.dropIndexes();                                // drop all indexes
 ```javascript
 users.createIndex({ email: 1 }, { name: 'unique_email', unique: true });
 users.createIndex({ active: 1 }, { sparse: true });
-users.createIndex(
-  { tenantId: 1, active: 1 },
-  { partialFilterExpression: { active: true } },
-);
+users.createIndex({ tenantId: 1, active: 1 }, { partialFilterExpression: { active: true } });
 ```
 
 | Option | What it does |
@@ -838,7 +871,7 @@ users.createIndex(
 - A **sparse** unique index checks only the documents included in the sparse index.
 - A **partial** unique index checks only the documents matching its filter.
 
-**Sparse indexes** omit a document only when *every* indexed field path is missing:
+**Sparse indexes** omit a document only when _every_ indexed field path is missing:
 
 - For a compound sparse index, the document is included when at least one indexed path exists; missing components are represented as `null` in the compound key.
 - Explicit `undefined` and `null` count as present values and remain indexed.
@@ -847,7 +880,7 @@ users.createIndex(
 
 - The filter must be a non-empty, flat set of field predicates. Top-level logical filter expressions are not supported.
 - `sparse` cannot be combined with a partial filter.
-- The planner uses a partial index only when the query contains conditions that *exactly prove* the indexed filter. Stronger-but-different predicates and logical query forms fall back to a scan.
+- The planner uses a partial index only when the query contains conditions that _exactly prove_ the indexed filter. Stronger-but-different predicates and logical query forms fall back to a scan.
 
 ### How the Query Planner Uses Indexes
 
@@ -1164,14 +1197,14 @@ const categories = posts.aggregate([
 
 ## Why Qar over alternatives?
 
-| Feature               | Qar     | mingo      | sift.js | lodash   |
-| --------------------- | ------- | ---------- | ------- | -------- |
-| MongoDB-style queries | ✅      | ✅         | ✅      | ❌       |
-| Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
-| Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
-| Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 108  | ✅         | ❌      | ❌       |
-| Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
+| Feature               | Qar      | mingo      | sift.js | lodash   |
+| --------------------- | -------- | ---------- | ------- | -------- |
+| MongoDB-style queries | ✅       | ✅         | ✅      | ❌       |
+| Chainable API         | ✅       | ⚠️ Limited | ❌      | ✅       |
+| Aggregation pipeline  | ✅       | ✅         | ❌      | ❌       |
+| Field projection      | ✅       | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 108   | ✅         | ❌      | ❌       |
+| Zero dependencies     | ✅       | ✅         | ✅      | ❌       |
 | Bundle size (gzipped) | ✅ ~16KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 
 Bundle sizes are measured the same way for every library: a full, minified ESM bundle built with esbuild and gzipped at level 9. For mingo this includes its complete default operator context; tree-shaking a custom context can reduce it.
@@ -1254,26 +1287,26 @@ const users = new Qar(usersData);
 
 // Join orders with users and enrich with product info
 const result = orders.aggregate([
-    {
-      $lookup: {
-        from: users,
-        localField: 'userId',
-        foreignField: '_id',
-        as: 'user',
-      },
+  {
+    $lookup: {
+      from: users,
+      localField: 'userId',
+      foreignField: '_id',
+      as: 'user',
     },
-    { $unwind: '$user' },
-    {
-      $project: {
-        orderId: 1,
-        total: 1,
-        customerName: '$user.name',
-        customerEmail: '$user.email',
-      },
+  },
+  { $unwind: '$user' },
+  {
+    $project: {
+      orderId: 1,
+      total: 1,
+      customerName: '$user.name',
+      customerEmail: '$user.email',
     },
-    { $sort: { total: -1 } },
-    { $limit: 10 },
-  ]);
+  },
+  { $sort: { total: -1 } },
+  { $limit: 10 },
+]);
 
 // Or query each collection independently
 const electronics = products.find({ category: 'electronics' }).toArray();
