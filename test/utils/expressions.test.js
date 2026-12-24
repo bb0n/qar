@@ -35,6 +35,28 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $cond: [true, 'yes', 'no'] })).toBe('yes');
   });
 
+  test('$dayOfWeek, $dayOfYear, $week and the ISO week operators', () => {
+    // Values from the MongoDB docs.
+    const sales = new Date('2014-01-01T08:15:39.736Z');
+    expect(evaluateExpression({ $dayOfWeek: sales })).toBe(4);
+    expect(evaluateExpression({ $dayOfYear: sales })).toBe(1);
+    expect(evaluateExpression({ $week: sales })).toBe(0);
+    expect(evaluateExpression({ $week: new Date('2016-01-04') })).toBe(1);
+    expect(evaluateExpression({ $week: new Date('1998-11-01T00:00:00Z') })).toBe(44);
+    expect(evaluateExpression({ $isoWeek: new Date('2016-01-04') })).toBe(1);
+    expect(evaluateExpression({ $isoWeek: new Date('2016-01-01') })).toBe(53);
+    expect(evaluateExpression({ $isoWeek: new Date('1998-11-02T00:00:00Z') })).toBe(45);
+    expect(evaluateExpression({ $isoWeekYear: new Date('2016-01-01') })).toBe(2015);
+    expect(evaluateExpression({ $isoWeekYear: new Date('1998-11-02T00:00:00Z') })).toBe(1998);
+    // Sunday is 7 in ISO numbering, 1 in the Sunday-first numbering.
+    expect(evaluateExpression({ $isoDayOfWeek: new Date('2016-01-03') })).toBe(7);
+    expect(evaluateExpression({ $isoDayOfWeek: new Date('2016-01-02') })).toBe(6);
+    expect(evaluateExpression({ $dayOfWeek: new Date('2016-01-03') })).toBe(1);
+    expect(evaluateExpression({ $week: null })).toBeNull();
+    expect(evaluateExpression({ $isoWeek: '$missing' })).toBeNull();
+    expect(() => evaluateExpression({ $week: '2009-04-09' })).toThrow(/\$week requires a date or numeric argument/);
+  });
+
   test('$toInt and $toDouble', () => {
     expect(evaluateExpression({ $toInt: '123' })).toBe(123);
     expect(evaluateExpression({ $toDouble: '3.14' })).toBeCloseTo(3.14);
@@ -924,6 +946,73 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $toDate: '$missing' }, { other: 1 })).toBe(null);
     expect(() => evaluateExpression({ $toDate: 'Dec 24 2026' })).toThrow(/cannot convert/);
     expect(() => evaluateExpression({ $toDate: '2020-13-99' })).toThrow(/cannot convert/);
+  });
+
+  test('$dateToString formats dates with format specifiers', () => {
+    const date = new Date('1975-01-21T00:31:22.789Z');
+    expect(evaluateExpression({ $dateToString: { format: '%Y-%m-%d', date } })).toBe('1975-01-21');
+    expect(evaluateExpression({ $dateToString: { date } })).toBe('1975-01-21T00:31:22.789Z');
+    expect(evaluateExpression({ $dateToString: { format: '%d/%m/%Y %H:%M:%S.%L', date } })).toBe('21/01/1975 00:31:22.789');
+    expect(evaluateExpression({ $dateToString: { format: '%j|%w|%u|%U|%V|%G', date } })).toBe('021|3|2|03|04|1975');
+    expect(evaluateExpression({ $dateToString: { format: '%b %B %%', date } })).toBe('Jan January %');
+    expect(evaluateExpression({ $dateToString: { format: '%z|%Z', date } })).toBe('+0000|0');
+    expect(evaluateExpression({ $dateToString: { date: null, onNull: 'none' } })).toBe('none');
+    expect(evaluateExpression({ $dateToString: { date: '$missing', onNull: '$x' } }, { x: 42 })).toBe(42);
+    expect(evaluateExpression({ $dateToString: { date: null } })).toBeNull();
+    expect(() => evaluateExpression({ $dateToString: { date, format: '%q' } })).toThrow(/unknown format specifier %q/);
+    expect(() => evaluateExpression({ $dateToString: { date: 'x' } })).toThrow(/\$dateToString requires a date or numeric argument/);
+    expect(() => evaluateExpression({ $dateToString: { format: '%Y' } })).toThrow(/\$dateToString requires a date field/);
+    expect(() => evaluateExpression({ $dateToString: { date, format: 5 } })).toThrow(/requires format to be a string/);
+    expect(() => evaluateExpression({ $dateToString: ['x'] })).toThrow(/\$dateToString requires an object argument/);
+  });
+
+  test('$dateFromString parses date strings with onError and onNull', () => {
+    expect(evaluateExpression({ $dateFromString: { dateString: '2017-02-08T12:10:40.787' } })).toEqual(
+      new Date('2017-02-08T12:10:40.787Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: '2017-02-08T12:10:40.787Z' } })).toEqual(
+      new Date('2017-02-08T12:10:40.787Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: '2017-02-08' } })).toEqual(new Date('2017-02-08T00:00:00Z'));
+    expect(evaluateExpression({ $dateFromString: { dateString: 'oct 20 2020' } })).toEqual(new Date('2020-10-20T00:00:00.000Z'));
+    expect(evaluateExpression({ $dateFromString: { dateString: '06-15-2018', format: '%m-%d-%Y' } })).toEqual(
+      new Date('2018-06-15T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: '15-06-2018', format: '%d-%m-%Y' } })).toEqual(
+      new Date('2018-06-15T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: 'oct 20 2020', format: '%b %d %Y' } })).toEqual(
+      new Date('2020-10-20T00:00:00.000Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: 'OCT 20 2020', format: '%b %d %Y' } })).toEqual(
+      new Date('2020-10-20T00:00:00.000Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: '2020-02-20', format: '%Y-%m-%d' } })).toEqual(
+      new Date('2020-02-20T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: 'jan 31 2020 12:05:28 +03:30' } })).toEqual(
+      new Date('2020-01-31T08:35:28.000Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: 'jan%2020', format: '%b%%%Y' } })).toEqual(
+      new Date('2020-01-01T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: null, onNull: new Date(0) } })).toEqual(new Date(0));
+    expect(evaluateExpression({ $dateFromString: { dateString: null } })).toBeNull();
+    expect(evaluateExpression({ $dateFromString: { dateString: '$missing', onNull: '$x' } }, { x: 7 })).toBe(7);
+    expect(evaluateExpression({ $dateFromString: { dateString: 'bad', onError: 'nope' } })).toBe('nope');
+    expect(evaluateExpression({ $dateFromString: { dateString: 'bad', onError: '$m' } }, { m: null })).toBeNull();
+    expect(() => evaluateExpression({ $dateFromString: { dateString: 'bad' } })).toThrow(/cannot parse "bad"/);
+    expect(() => evaluateExpression({ $dateFromString: { dateString: 5 } })).toThrow(/requires dateString to be a string/);
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '20-01-2020', format: '%m-%d-%Y' } })).toThrow(
+      /does not match the format/,
+    );
+    expect(() => evaluateExpression({ $dateFromString: { dateString: 'nope', format: '%m-%d-%Y' } })).toThrow(
+      /does not match the format/,
+    );
+    expect(() => evaluateExpression({ $dateFromString: { dateString: 'x', format: '%z' } })).toThrow(/unsupported format specifier %z/);
+    expect(() => evaluateExpression({ $dateFromString: { format: '%Y' } })).toThrow(/requires a dateString field/);
+    expect(() => evaluateExpression({ $dateFromString: { dateString: 'x', format: 5 } })).toThrow(/requires format to be a string/);
+    expect(() => evaluateExpression({ $dateFromString: ['x'] })).toThrow(/\$dateFromString requires an object argument/);
   });
 
   test('$toInt and $toDouble reject non-decimal number strings', () => {

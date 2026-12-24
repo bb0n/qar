@@ -452,11 +452,23 @@ posts.aggregate([{ $project: { shared: { $setIntersection: ['$tags', '$featuredT
 
 #### Date
 
-`$year`, `$month`, `$dayOfMonth`, `$hour`, `$minute`, `$second`
+`$year`, `$month`, `$dayOfMonth`, `$hour`, `$minute`, `$second`, `$dayOfWeek`, `$dayOfYear`, `$week`, `$isoWeek`, `$isoWeekYear`, `$isoDayOfWeek`, `$dateToString`, `$dateFromString`
 
 ```javascript
 // Posts from 2024 — dates are stored as ISO strings, so $toDate converts first
 posts.find({ $expr: { $eq: [{ $year: { $toDate: '$publishDate' } }, 2024] } });
+
+// Format a date, and parse one back
+posts.aggregate([{
+  $project: {
+    day: { $dateToString: { format: '%Y-%m-%d', date: { $toDate: '$publishDate' } } },
+  },
+}]);
+
+// Parse log strings, keeping the raw value when parsing fails
+logs.aggregate([{
+  $project: { at: { $dateFromString: { dateString: '$timestamp', onError: '$timestamp' } } },
+}]);
 ```
 
 #### Conditional
@@ -1075,9 +1087,9 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 80   | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 88   | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
-| Bundle size (gzipped) | ✅ ~13KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
+| Bundle size (gzipped) | ✅ ~14KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 
 Bundle sizes are measured the same way for every library: a full, minified ESM bundle built with esbuild and gzipped at level 9. For mingo this includes its complete default operator context; tree-shaking a custom context can reduce it.
 

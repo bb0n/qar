@@ -19,6 +19,129 @@ const parseDate = (value) => {
   return new Date(value);
 };
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+// Day of year, 1-based, in UTC.
+const dayOfYear = (date) =>
+  Math.floor((Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000) + 1;
+
+// Week of year as in strftime "%U": weeks start on Sunday, week 1 begins with the first Sunday.
+const weekOfYear = (date) => Math.floor((dayOfYear(date) - 1 + 7 - date.getUTCDay()) / 7);
+
+// The Thursday of the ISO 8601 week containing the date.
+const isoThursday = (date) => {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  d.setUTCDate(d.getUTCDate() + 3 - ((d.getUTCDay() + 6) % 7));
+  return d;
+};
+
+const isoWeekYear = (date) => isoThursday(date).getUTCFullYear();
+
+const isoWeek = (date) => {
+  const year = isoWeekYear(date);
+  const first = isoThursday(new Date(Date.UTC(year, 0, 4)));
+  return 1 + Math.round((isoThursday(date) - first) / (7 * 86400000));
+};
+
+const formatDateString = (date, format) =>
+  format.replace(/%(.)/g, (_, spec) => {
+    switch (spec) {
+      case 'Y':
+        return String(date.getUTCFullYear()).padStart(4, '0');
+      case 'G':
+        return String(isoWeekYear(date)).padStart(4, '0');
+      case 'm':
+        return pad2(date.getUTCMonth() + 1);
+      case 'd':
+        return pad2(date.getUTCDate());
+      case 'H':
+        return pad2(date.getUTCHours());
+      case 'M':
+        return pad2(date.getUTCMinutes());
+      case 'S':
+        return pad2(date.getUTCSeconds());
+      case 'L':
+        return String(date.getUTCMilliseconds()).padStart(3, '0');
+      case 'j':
+        return String(dayOfYear(date)).padStart(3, '0');
+      case 'w':
+        return String(date.getUTCDay() + 1);
+      case 'u':
+        return String(((date.getUTCDay() + 6) % 7) + 1);
+      case 'U':
+        return pad2(weekOfYear(date));
+      case 'V':
+        return pad2(isoWeek(date));
+      case 'b':
+        return MONTHS[date.getUTCMonth()].slice(0, 3);
+      case 'B':
+        return MONTHS[date.getUTCMonth()];
+      case 'z':
+        return '+0000';
+      case 'Z':
+        return '0';
+      case '%':
+        return '%';
+      default:
+        throw new Error(`[expressions] $dateToString: unknown format specifier %${spec}`);
+    }
+  });
+
+const parseDateString = (value) => {
+  if (/^\d{4}-\d{2}-\d{2}/.test(value)) {
+    // ISO input: a date-only or offset-less date-time is interpreted as UTC, as MongoDB does.
+    if (/Z$/i.test(value) || /[+-]\d{2}:?\d{2}$/.test(value)) return new Date(value);
+    return new Date(value.length === 10 ? `${value}T00:00:00Z` : `${value}Z`);
+  }
+  const parsed = new Date(value);
+  if (isNaN(parsed.getTime())) throw new Error(`[expressions] $dateFromString: cannot parse "${value}"`);
+  // Date-only English forms resolve to UTC midnight.
+  if (!/\d{1,2}:\d{2}/.test(value)) return new Date(Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()));
+  return parsed;
+};
+
+const parseDateWithFormat = (value, format) => {
+  const specs = {
+    Y: '(\\d{4})',
+    m: '(\\d{2})',
+    d: '(\\d{2})',
+    H: '(\\d{2})',
+    M: '(\\d{2})',
+    S: '(\\d{2})',
+    L: '(\\d{3})',
+    b: '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)',
+  };
+  const groups = [];
+  let pattern = '';
+  for (let i = 0; i < format.length; i++) {
+    if (format[i] !== '%') {
+      pattern += /[\\^$*+?.()|[\]{}-]/.test(format[i]) ? `\\${format[i]}` : format[i];
+      continue;
+    }
+    const spec = format[++i];
+    if (spec === '%') {
+      pattern += '%';
+      continue;
+    }
+    if (!(spec in specs)) throw new Error(`[expressions] $dateFromString: unsupported format specifier %${spec}`);
+    groups.push(spec);
+    pattern += specs[spec];
+  }
+  const match = new RegExp(`^${pattern}$`, 'i').exec(value);
+  if (!match) throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
+  const parts = { Y: 1970, m: 1, d: 1, H: 0, M: 0, S: 0, L: 0 };
+  groups.forEach((spec, i) => {
+    const key = spec === 'b' ? 'm' : spec;
+    parts[key] =
+      spec === 'b' ? MONTHS.findIndex((m) => m.toLowerCase().startsWith(match[i + 1].toLowerCase())) + 1 : Number(match[i + 1]);
+  });
+  if (parts.m < 1 || parts.m > 12 || parts.d < 1 || parts.d > 31 || parts.H > 23 || parts.M > 59 || parts.S > 60)
+    throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
+  return new Date(Date.UTC(parts.Y, parts.m - 1, parts.d, parts.H, parts.M, parts.S, parts.L));
+};
+
 const utf8Bytes = (str) => {
   const bytes = [];
   for (const ch of str) {
@@ -681,7 +804,44 @@ const handleArrayOperators = (op, expr, ctx) => {
 };
 
 const handleDateOperators = (op, expr, ctx) => {
-  const dateOps = ['$year', '$month', '$dayOfMonth', '$hour', '$minute', '$second'];
+  if (op === '$dateToString') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object') throw new Error(`[expressions] $dateToString requires an object argument`);
+    if (spec.date === undefined) throw new Error(`[expressions] $dateToString requires a date field`);
+    if (spec.format !== undefined && typeOf(evaluateOperand(spec.format, ctx)) !== 'string')
+      throw new Error(`[expressions] $dateToString requires format to be a string`);
+    const value = evaluateOperand(spec.date, ctx);
+    if (value == null) return { result: spec.onNull !== undefined ? evaluateOperand(spec.onNull, ctx) : null };
+    if (typeOf(value) !== 'date' && typeOf(value) !== 'number')
+      throw new Error(`[expressions] $dateToString requires a date or numeric argument`);
+    const date = parseDate(value);
+    if (isNaN(date.getTime())) throw new Error(`[expressions] $dateToString requires a valid date`);
+    return { result: formatDateString(date, spec.format !== undefined ? evaluateOperand(spec.format, ctx) : '%Y-%m-%dT%H:%M:%S.%LZ') };
+  }
+
+  if (op === '$dateFromString') {
+    const spec = expr[op];
+    if (typeOf(spec) !== 'object') throw new Error(`[expressions] $dateFromString requires an object argument`);
+    if (spec.dateString === undefined) throw new Error(`[expressions] $dateFromString requires a dateString field`);
+    if (spec.format !== undefined && typeOf(evaluateOperand(spec.format, ctx)) !== 'string')
+      throw new Error(`[expressions] $dateFromString requires format to be a string`);
+    const value = evaluateOperand(spec.dateString, ctx);
+    if (value == null) return { result: spec.onNull !== undefined ? evaluateOperand(spec.onNull, ctx) : null };
+    const parse = () => {
+      if (typeOf(value) !== 'string') throw new Error(`[expressions] $dateFromString requires dateString to be a string`);
+      return spec.format !== undefined
+        ? parseDateWithFormat(value, evaluateOperand(spec.format, ctx))
+        : parseDateString(value);
+    };
+    try {
+      return { result: parse() };
+    } catch (err) {
+      if (spec.onError === undefined) throw err;
+      return { result: evaluateOperand(spec.onError, ctx) };
+    }
+  }
+
+  const dateOps = ['$year', '$month', '$dayOfMonth', '$hour', '$minute', '$second', '$dayOfYear', '$dayOfWeek', '$week', '$isoWeek', '$isoWeekYear', '$isoDayOfWeek'];
   if (!dateOps.includes(op)) return undefined;
   const value = evaluateOperand(expr[op], ctx);
   if (value == null) return { result: null };
@@ -703,6 +863,18 @@ const handleDateOperators = (op, expr, ctx) => {
       return { result: parsedDate.getUTCMinutes() };
     case '$second':
       return { result: parsedDate.getUTCSeconds() };
+    case '$dayOfYear':
+      return { result: dayOfYear(parsedDate) };
+    case '$dayOfWeek':
+      return { result: parsedDate.getUTCDay() + 1 };
+    case '$week':
+      return { result: weekOfYear(parsedDate) };
+    case '$isoWeek':
+      return { result: isoWeek(parsedDate) };
+    case '$isoWeekYear':
+      return { result: isoWeekYear(parsedDate) };
+    case '$isoDayOfWeek':
+      return { result: ((parsedDate.getUTCDay() + 6) % 7) + 1 };
   }
 };
 
