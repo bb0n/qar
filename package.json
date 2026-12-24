@@ -62,7 +62,7 @@
   "scripts": {
     "watch": "node build.js --watch",
     "test": "jest --verbose",
-    "build": "jest --verbose && node build.js",
+    "build": "jest --verbose && node build.js && node test/cjs-entry-smoke.cjs",
     "coverage": "jest --collect-coverage",
     "coverage:open": "(start ./coverage/lcov-report/index.html || open ./coverage/lcov-report/index.html || xdg-open ./coverage/lcov-report/index.html)",
     "typecheck": "tsc --noEmit --strict --module NodeNext --moduleResolution NodeNext --target ES2020 test/types/index-management.ts"

@@ -117,6 +117,13 @@ users.exists({ name: 'Alice' });
 // => true
 ```
 
+For CommonJS consumers, the package exposes the constructor directly and keeps a `.default` alias for compatibility:
+
+```javascript
+const Qar = require('qarjs');
+// Qar.default === Qar
+```
+
 ## API Reference
 
 ### Constructor
