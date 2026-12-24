@@ -308,8 +308,12 @@ describe('Qar convenience methods', () => {
     ];
     const q = new Qar(source);
     q.createIndex({ email: 1 }, { sparse: true });
-    expect(q.find({ email: null }).toArray()).toEqual([source[2]]);
-    expect(q.find({ email: undefined }).toArray()).toEqual([source[0], source[1]]);
+    // Sparse indexes omit the missing-field document, so null-class equality
+    // lookups fall back to a full scan and still match every class member
+    // (missing, explicit undefined and explicit null) like MongoDB.
+    expect(q.find({ email: null }).toArray()).toEqual([source[0], source[1], source[2]]);
+    expect(q.find({ email: undefined }).toArray()).toEqual([source[0], source[1], source[2]]);
+    expect(q.find({ email: 'alice@example.com' }).toArray()).toEqual([source[3]]);
     expect(q.getIndexes()).toEqual([
       { v: 2, key: { email: 1 }, name: 'email_1', sparse: true },
     ]);
@@ -337,7 +341,10 @@ describe('Qar convenience methods', () => {
     q.createIndex({ tags: 1 });
     expect(q.find({ tags: { $in: ['a', 'c'] } }).toArray()).toEqual([source[0], source[1], source[2], source[3]]);
     expect(q.find({ tags: { $all: ['a', 'b'] } }).toArray()).toEqual([source[0], source[3]]);
-    expect(q.find({ tags: 'a' }).toArray()).toEqual([]);
+    // Array fields match when the array itself or any of its elements equals
+    // the condition, and the multikey index serves the same element set.
+    expect(q.find({ tags: 'a' }).toArray()).toEqual([source[0], source[3]]);
+    expect(q.find({ tags: ['a', 'b'] }).toArray()).toEqual([source[0]]);
     expect(q.find({ tags: { $nin: ['a'] } }).toArray()).toEqual([source[1], source[2], source[4]]);
   });
 

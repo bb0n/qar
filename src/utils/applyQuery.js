@@ -95,21 +95,78 @@ const isPotentiallyUnsafeRegex = (pattern) => {
   return false;
 };
 
-const operators = Object.freeze({
-  $eq: (value, expected) => deepEqual(value, expected),
+const isElemMatchLogicalKey = (key) => key === '$and' || key === '$or' || key === '$nor' || key === '$not';
 
-  $ne: (value, expected) => !deepEqual(value, expected),
+// MongoDB equality semantics for the query matcher: missing fields, explicit
+// undefined and null form one equality class, and an array field matches when
+// the array itself or any of its elements equals the condition.
+const equalityMatches = (value, condition) => {
+  if (value === undefined || value === null) {
+    return condition === undefined || condition === null;
+  }
+  if (typeOf(value) === 'array') {
+    return deepEqual(value, condition) || value.some((element) => deepEqual(element, condition));
+  }
+  return deepEqual(value, condition);
+};
+
+const boundCheck = (value, bound, compare) => {
+  if (typeOf(value) === 'date' && typeOf(bound) === 'date') return compare(value.getTime(), bound.getTime());
+  if (typeOf(value) !== typeOf(bound)) return false;
+  return compare(value, bound);
+};
+
+const compareBound = (value, bound, compare) => {
+  if (typeOf(value) === 'array') return value.some((element) => boundCheck(element, bound, compare));
+  return boundCheck(value, bound, compare);
+};
+
+const elemMatchElement = (element, condition, keys) => {
+  for (const key of keys) {
+    const clause = condition[key];
+    if (!isElemMatchLogicalKey(key)) continue;
+    if (key === '$not') {
+      if (typeOf(clause) !== 'object' || clause === null) return false;
+      if (elemMatchElement(element, clause, Object.keys(clause))) return false;
+      continue;
+    }
+    if (typeOf(clause) !== 'array') return false;
+    const clauseResults = clause.map((sub) => typeOf(sub) === 'object' && sub !== null && elemMatchElement(element, sub, Object.keys(sub)));
+    if (key === '$and' && !clauseResults.every(Boolean)) return false;
+    if (key === '$or' && !clauseResults.some(Boolean)) return false;
+    if (key === '$nor' && clauseResults.some(Boolean)) return false;
+  }
+
+  const operatorKeys = keys.filter((key) => key.startsWith('$') && key !== '$options' && !isElemMatchLogicalKey(key));
+  if (operatorKeys.length > 0) {
+    const operatorCondition = {};
+    for (const key of operatorKeys) operatorCondition[key] = condition[key];
+    if (keys.includes('$options')) operatorCondition.$options = condition.$options;
+    if (!evaluateCondition(element, operatorCondition)) return false;
+  }
+
+  for (const key of keys) {
+    if (key.startsWith('$')) continue;
+    if (typeOf(element) !== 'object' || element === null) return false;
+    if (!evaluateCondition(objValueResolve(element, key), condition[key])) return false;
+  }
+
+  return true;
+};
+
+const operators = Object.freeze({
+  $eq: (value, expected) => equalityMatches(value, expected),
+
+  $ne: (value, expected) => !equalityMatches(value, expected),
 
   $in: (value, list) => {
     if (typeOf(list) !== 'array') return false;
-    if (typeOf(value) === 'array') return value.some((v) => list.some((item) => deepEqual(item, v)));
-    return list.some((item) => deepEqual(item, value));
+    return list.some((item) => equalityMatches(value, item));
   },
 
   $nin: (value, list) => {
     if (typeOf(list) !== 'array') return false;
-    if (typeOf(value) === 'array') return !value.some((v) => list.some((item) => deepEqual(item, v)));
-    return !list.some((item) => deepEqual(item, value));
+    return !list.some((item) => equalityMatches(value, item));
   },
 
   $exists: (value, shouldExist) => (value !== undefined) === shouldExist,
@@ -125,14 +182,7 @@ const operators = Object.freeze({
     if (typeOf(value) !== 'array' || typeOf(condition) !== 'object') return false;
     const keys = Object.keys(condition);
     if (keys.length === 0) return false;
-    return value.some((item) => {
-      if (typeOf(item) !== 'object') return false;
-      for (const k of keys) {
-        const v = objValueResolve(item, k);
-        if (!evaluateCondition(v, condition[k])) return false;
-      }
-      return true;
-    });
+    return value.some((item) => elemMatchElement(item, condition, keys));
   },
 
   $type: (value, expectedType) => {
@@ -148,29 +198,13 @@ const operators = Object.freeze({
     return value % divisor === remainder;
   },
 
-  $lt: (value, bound) => {
-    if (typeOf(value) === 'date' && typeOf(bound) === 'date') return value.getTime() < bound.getTime();
-    if (typeOf(value) !== typeOf(bound)) return false;
-    return value < bound;
-  },
+  $lt: (value, bound) => compareBound(value, bound, (a, b) => a < b),
 
-  $lte: (value, bound) => {
-    if (typeOf(value) === 'date' && typeOf(bound) === 'date') return value.getTime() <= bound.getTime();
-    if (typeOf(value) !== typeOf(bound)) return false;
-    return value <= bound;
-  },
+  $lte: (value, bound) => compareBound(value, bound, (a, b) => a <= b),
 
-  $gt: (value, bound) => {
-    if (typeOf(value) === 'date' && typeOf(bound) === 'date') return value.getTime() > bound.getTime();
-    if (typeOf(value) !== typeOf(bound)) return false;
-    return value > bound;
-  },
+  $gt: (value, bound) => compareBound(value, bound, (a, b) => a > b),
 
-  $gte: (value, bound) => {
-    if (typeOf(value) === 'date' && typeOf(bound) === 'date') return value.getTime() >= bound.getTime();
-    if (typeOf(value) !== typeOf(bound)) return false;
-    return value >= bound;
-  },
+  $gte: (value, bound) => compareBound(value, bound, (a, b) => a >= b),
 
   $regex: (value, pattern, opts) => {
     if (typeOf(pattern) !== 'string' || isPotentiallyUnsafeRegex(pattern)) return false;
@@ -184,6 +218,29 @@ const operators = Object.freeze({
   },
 });
 
+const assertElemMatchKeys = (condition) => {
+  for (const key of Object.keys(condition)) {
+    if (isElemMatchLogicalKey(key)) {
+      if (key === '$not') {
+        if (typeOf(condition[key]) === 'object' && condition[key] !== null) assertElemMatchKeys(condition[key]);
+        continue;
+      }
+      if (typeOf(condition[key]) === 'array') {
+        condition[key].forEach((clause) => {
+          if (typeOf(clause) === 'object' && clause !== null) assertElemMatchKeys(clause);
+        });
+      }
+      continue;
+    }
+    if (key.startsWith('$') && key !== '$options' && !Object.prototype.hasOwnProperty.call(operators, key)) {
+      throwError('[applyQuery] unknown query operator:', key);
+    }
+    if (typeOf(condition[key]) === 'object' && condition[key] !== null) {
+      assertKnownConditionKeys(condition[key]);
+    }
+  }
+};
+
 const assertKnownConditionKeys = (condition) => {
   if (typeOf(condition) !== 'object' || condition === null) return;
 
@@ -193,9 +250,7 @@ const assertKnownConditionKeys = (condition) => {
     }
 
     if (key === '$elemMatch' && typeOf(condition[key]) === 'object' && condition[key] !== null) {
-      for (const nestedCondition of Object.values(condition[key])) {
-        assertKnownConditionKeys(nestedCondition);
-      }
+      assertElemMatchKeys(condition[key]);
     }
   }
 };
@@ -220,7 +275,7 @@ const assertKnownQueryConditions = (query) => {
 
 const evaluateCondition = (value, condition) => {
   if (typeOf(condition) !== 'object' || condition == null) {
-    return value === condition;
+    return equalityMatches(value, condition);
   }
 
   assertKnownConditionKeys(condition);
@@ -228,7 +283,7 @@ const evaluateCondition = (value, condition) => {
   const operatorKeys = keys.filter((k) => Object.prototype.hasOwnProperty.call(operators, k));
 
   if (operatorKeys.length === 0) {
-    return deepEqual(value, condition);
+    return equalityMatches(value, condition);
   }
 
   return operatorKeys.every((operatorKey) => {
