@@ -375,6 +375,25 @@ declare class QueryCursor<T = any> {
 }
 
 /**
+ * The runtime constructor accepts "database-like" stored items only: null, undefined,
+ * string, number, boolean, plain objects and (nested) arrays of these. A Date, RegExp,
+ * Map, Set or function value anywhere inside `items` throws a TypeError on construction.
+ * DatabaseLikeValue<T> mirrors that domain at type level: primitives map to themselves,
+ * arrays and plain objects map recursively, and forbidden values map to never, so the
+ * constructor rejects them at compile time. (Class instances cannot be distinguished
+ * from plain objects structurally; they are still rejected at runtime.)
+ */
+export type DatabaseLikeValue<T> = T extends null | undefined | string | number | boolean
+  ? T
+  : T extends readonly unknown[]
+    ? DatabaseLikeValue<T[number]>[]
+    : T extends Date | RegExp | Map<any, any> | Set<any> | ((...args: never[]) => unknown)
+      ? never
+      : T extends object
+        ? { [K in keyof T]: DatabaseLikeValue<T[K]> }
+        : never;
+
+/**
  * In-memory query engine for JavaScript arrays, inspired by MongoDB's query language.
  * Supports complex queries, projections, and aggregation pipelines.
  * @template T - The type of items in the array being queried.
@@ -394,6 +413,8 @@ declare class Qar<T = any> {
   /**
    * Creates a new Qar instance with the given array of items.
    * @param {T[]} [items] - The array of items to query. Defaults to an empty array.
+   * Database-like values only: a Date, RegExp, Map, Set or function value anywhere
+   * inside items throws a TypeError (see DatabaseLikeValue for the enforced domain).
    * @example
    * const items = [
    *  { name: 'Alice', age: 30 },
@@ -403,7 +424,7 @@ declare class Qar<T = any> {
    * const results = q.find({ age: { $gt: 28 } }, { name: 1 }).toArray();
    * // results: [{ name: 'Alice' }]
    */
-  constructor(items?: T[]);
+  constructor(items?: T[] & DatabaseLikeValue<T>[]);
 
   /**
    * Creates a single-field or compound index used to accelerate equality-prefix and scalar range queries.
