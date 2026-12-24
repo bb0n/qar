@@ -68,6 +68,14 @@ try {
       format: format,
       platform: 'node',
       legalComments: 'none',
+      ...(format === 'cjs'
+        ? {
+            // Expose the ESM default as the CommonJS module itself.
+            footer: {
+              js: 'module.exports = module.exports.default;\nmodule.exports.default = module.exports;',
+            },
+          }
+        : {}),
     });
   }
 } catch (err) {
