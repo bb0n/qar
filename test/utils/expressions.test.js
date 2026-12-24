@@ -1015,6 +1015,155 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $dateFromString: ['x'] })).toThrow(/\$dateFromString requires an object argument/);
   });
 
+  test('$dateAdd and $dateSubtract add and subtract date units', () => {
+    expect(evaluateExpression({ $dateAdd: { startDate: new Date('2020-12-31'), unit: 'day', amount: 3 } })).toEqual(
+      new Date('2021-01-03T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateAdd: { startDate: new Date('2020-10-31T12:10:05Z'), unit: 'month', amount: 1 } })).toEqual(
+      new Date('2020-11-30T12:10:05Z'),
+    );
+    expect(evaluateExpression({ $dateAdd: { startDate: new Date('2020-02-29'), unit: 'year', amount: 1 } })).toEqual(
+      new Date('2021-02-28T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateAdd: { startDate: new Date('2020-02-01'), unit: 'quarter', amount: 1 } })).toEqual(
+      new Date('2020-05-01T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateAdd: { startDate: new Date('2020-02-29T10:20:30.400Z'), unit: 'millisecond', amount: 1600 } })).toEqual(
+      new Date('2020-02-29T10:20:32Z'),
+    );
+    expect(evaluateExpression({ $dateSubtract: { startDate: new Date('2021-03-31T12:10:05Z'), unit: 'month', amount: 1 } })).toEqual(
+      new Date('2021-02-28T12:10:05Z'),
+    );
+    expect(evaluateExpression({ $dateSubtract: { startDate: 1000, unit: 'second', amount: 2 } })).toEqual(new Date(-1000));
+    expect(
+      evaluateExpression({ $dateAdd: { startDate: '$date', unit: '$unit', amount: '$n' } }, { date: 0, unit: 'week', n: 2 }),
+    ).toEqual(new Date(Date.UTC(1970, 0, 15)));
+    expect(evaluateExpression({ $dateAdd: { startDate: null, unit: 'day', amount: 1 } })).toBeNull();
+    expect(evaluateExpression({ $dateAdd: { startDate: '$missing', unit: 'day', amount: 1 } })).toBeNull();
+    expect(evaluateExpression({ $dateAdd: { startDate: new Date(0), unit: null, amount: 1 } })).toBeNull();
+    expect(evaluateExpression({ $dateAdd: { startDate: new Date(0), unit: 'day', amount: null } })).toBeNull();
+    expect(evaluateExpression({ $dateAdd: {} })).toBeNull();
+    expect(() => evaluateExpression({ $dateAdd: { startDate: 'x', unit: 'day', amount: 1 } })).toThrow(/requires startDate to be a date/);
+    expect(() => evaluateExpression({ $dateAdd: { startDate: NaN, unit: 'day', amount: 1 } })).toThrow(/requires a valid startDate/);
+    expect(() => evaluateExpression({ $dateAdd: { startDate: new Date(0), unit: 'fortnight', amount: 1 } })).toThrow(
+      /requires unit to be a recognized date unit/,
+    );
+    expect(() => evaluateExpression({ $dateAdd: { startDate: new Date(0), unit: 'day', amount: 1.5 } })).toThrow(/requires amount to be an integer/);
+    expect(() => evaluateExpression({ $dateAdd: { startDate: new Date(0), unit: 'day', amount: '3' } })).toThrow(/requires amount to be an integer/);
+    expect(() => evaluateExpression({ $dateAdd: { startDate: new Date(0), unit: 'day', amount: 1, timezone: 'UTC' } })).toThrow(
+      /does not support timezone/,
+    );
+    expect(() => evaluateExpression({ $dateAdd: ['x'] })).toThrow(/\$dateAdd requires an object argument/);
+    expect(() => evaluateExpression({ $dateSubtract: { startDate: new Date(0), unit: 'day', amount: 1, timezone: 'UTC' } })).toThrow(
+      /does not support timezone/,
+    );
+  });
+
+  test('$dateDiff counts unit boundaries between dates', () => {
+    expect(evaluateExpression({ $dateDiff: { startDate: new Date('2010-01-01'), endDate: new Date('2011-01-01'), unit: 'year' } })).toBe(1);
+    expect(evaluateExpression({ $dateDiff: { startDate: new Date('2010-01-01'), endDate: new Date('2011-07-01'), unit: 'month' } })).toBe(18);
+    expect(evaluateExpression({ $dateDiff: { startDate: new Date('2010-03-01'), endDate: new Date('2010-04-30'), unit: 'day' } })).toBe(60);
+    expect(evaluateExpression({ $dateDiff: { startDate: new Date('2010-02-01'), endDate: new Date('2010-05-01'), unit: 'quarter' } })).toBe(1);
+    expect(evaluateExpression({ $dateDiff: { startDate: new Date('2022-12-31T20:00:00Z'), endDate: new Date('2023-01-01T02:00:00Z'), unit: 'year' } })).toBe(1);
+    expect(evaluateExpression({ $dateDiff: { startDate: new Date('2021-01-05'), endDate: new Date('2021-01-01'), unit: 'day' } })).toBe(-4);
+    expect(evaluateExpression({ $dateDiff: { startDate: new Date('2021-01-01T05:30:00Z'), endDate: new Date('2021-01-01T06:20:00Z'), unit: 'hour' } })).toBe(1);
+    expect(evaluateExpression({ $dateDiff: { startDate: new Date('2021-01-01T05:30:00Z'), endDate: new Date('2021-01-01T06:20:00Z'), unit: 'minute' } })).toBe(50);
+    expect(evaluateExpression({ $dateDiff: { startDate: 500, endDate: 1500, unit: 'second' } })).toBe(1);
+    expect(evaluateExpression({ $dateDiff: { startDate: 0, endDate: 100, unit: 'millisecond' } })).toBe(100);
+    expect(
+      evaluateExpression({ $dateDiff: { startDate: new Date('2021-01-01'), endDate: new Date('2021-01-31'), unit: 'week' } }),
+    ).toBe(5);
+    expect(
+      evaluateExpression({ $dateDiff: { startDate: new Date('2021-02-01'), endDate: new Date('2021-02-28'), unit: 'week', startOfWeek: 'Monday' } }),
+    ).toBe(3);
+    expect(
+      evaluateExpression({ $dateDiff: { startDate: new Date('2021-03-01'), endDate: new Date('2021-03-31'), unit: 'week', startOfWeek: 'fri' } }),
+    ).toBe(4);
+    expect(
+      evaluateExpression({ $dateDiff: { startDate: '$start', endDate: '$end', unit: '$u' } }, { start: 0, end: 86400000 * 10, u: 'day' }),
+    ).toBe(10);
+    expect(evaluateExpression({ $dateDiff: { startDate: null, endDate: new Date(0), unit: 'day' } })).toBeNull();
+    expect(evaluateExpression({ $dateDiff: { startDate: new Date(0), endDate: '$missing', unit: 'day' } })).toBeNull();
+    expect(evaluateExpression({ $dateDiff: { startDate: new Date(0), endDate: new Date(0), unit: null } })).toBeNull();
+    expect(() => evaluateExpression({ $dateDiff: { startDate: 'x', endDate: new Date(0), unit: 'day' } })).toThrow(/requires startDate and endDate to be dates/);
+    expect(() => evaluateExpression({ $dateDiff: { startDate: new Date(0), endDate: NaN, unit: 'day' } })).toThrow(/requires valid dates/);
+    expect(() => evaluateExpression({ $dateDiff: { startDate: new Date(0), endDate: new Date(0), unit: 'century' } })).toThrow(
+      /requires unit to be a recognized date unit/,
+    );
+    expect(() =>
+      evaluateExpression({ $dateDiff: { startDate: new Date(0), endDate: new Date(0), unit: 'week', startOfWeek: 'funday' } }),
+    ).toThrow(/requires startOfWeek to be a weekday name/);
+    expect(() =>
+      evaluateExpression({ $dateDiff: { startDate: new Date(0), endDate: new Date(0), unit: 'week', startOfWeek: 1 } }),
+    ).toThrow(/requires startOfWeek to be a weekday name/);
+    expect(() => evaluateExpression({ $dateDiff: ['x'] })).toThrow(/\$dateDiff requires an object argument/);
+    expect(() => evaluateExpression({ $dateDiff: { startDate: new Date(0), endDate: new Date(0), unit: 'day', timezone: 'UTC' } })).toThrow(
+      /does not support timezone/,
+    );
+  });
+
+  test('$dateTrunc truncates dates to unit boundaries', () => {
+    expect(evaluateExpression({ $dateTrunc: { date: new Date('2021-03-20T11:30:05Z'), unit: 'hour' } })).toEqual(
+      new Date('2021-03-20T11:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateTrunc: { date: new Date('2021-03-20T11:30:05Z'), unit: 'hour', binSize: 2 } })).toEqual(
+      new Date('2021-03-20T10:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateTrunc: { date: new Date('2021-03-20T11:30:05.789Z'), unit: 'minute' } })).toEqual(
+      new Date('2021-03-20T11:30:00Z'),
+    );
+    expect(evaluateExpression({ $dateTrunc: { date: new Date('2021-03-20T11:30:05.789Z'), unit: 'second' } })).toEqual(
+      new Date('2021-03-20T11:30:05Z'),
+    );
+    expect(evaluateExpression({ $dateTrunc: { date: new Date('2021-03-20T11:30:05Z'), unit: 'day', binSize: 3 } })).toEqual(
+      new Date('2021-03-20T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateTrunc: { date: new Date('2021-03-20T11:30:05Z'), unit: 'week' } })).toEqual(
+      new Date('2021-03-14T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateTrunc: { date: new Date('2021-03-20T11:30:05Z'), unit: 'week', binSize: 2, startOfWeek: 'Monday' } })).toEqual(
+      new Date('2021-03-15T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateTrunc: { date: new Date('2021-03-20T11:30:05Z'), unit: 'month', binSize: 6 } })).toEqual(
+      new Date('2021-01-01T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateTrunc: { date: new Date('2021-03-20T11:30:05Z'), unit: 'quarter' } })).toEqual(
+      new Date('2021-01-01T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateTrunc: { date: new Date('2015-06-15'), unit: 'year', binSize: 10 } })).toEqual(
+      new Date('2010-01-01T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateTrunc: { date: 1616235005000, unit: 'day' } })).toEqual(new Date('2021-03-20T00:00:00Z'));
+    expect(
+      evaluateExpression({ $dateTrunc: { date: '$d', unit: '$u', binSize: '$b' } }, { d: new Date('2021-03-20T11:30:05Z'), u: 'hour', b: 2 }),
+    ).toEqual(new Date('2021-03-20T10:00:00Z'));
+    expect(evaluateExpression({ $dateTrunc: { date: null, unit: 'month' } })).toBeNull();
+    expect(evaluateExpression({ $dateTrunc: { date: '$missing', unit: 'month' } })).toBeNull();
+    expect(evaluateExpression({ $dateTrunc: { date: new Date(0), unit: null } })).toBeNull();
+    expect(evaluateExpression({ $dateTrunc: { date: new Date(0), unit: 'month', binSize: null } })).toBeNull();
+    expect(evaluateExpression({ $dateTrunc: {} })).toBeNull();
+    expect(evaluateExpression({ $dateTrunc: { date: new Date('2020-01-01'), unit: 'week', startOfWeek: null } })).toBeNull();
+    expect(() => evaluateExpression({ $dateTrunc: { date: 'x', unit: 'day' } })).toThrow(/requires date to be a date/);
+    expect(() => evaluateExpression({ $dateTrunc: { date: NaN, unit: 'day' } })).toThrow(/requires a valid date/);
+    expect(() => evaluateExpression({ $dateTrunc: { date: new Date(0), unit: 'century' } })).toThrow(
+      /requires unit to be a recognized date unit except millisecond/,
+    );
+    expect(() => evaluateExpression({ $dateTrunc: { date: new Date(0), unit: 'millisecond' } })).toThrow(
+      /requires unit to be a recognized date unit except millisecond/,
+    );
+    expect(() => evaluateExpression({ $dateTrunc: { date: new Date(0), unit: 'day', binSize: 0 } })).toThrow(
+      /requires binSize to be a positive integer/,
+    );
+    expect(() => evaluateExpression({ $dateTrunc: { date: new Date(0), unit: 'day', binSize: -2 } })).toThrow(
+      /requires binSize to be a positive integer/,
+    );
+    expect(() => evaluateExpression({ $dateTrunc: { date: new Date(0), unit: 'day', binSize: 2.5 } })).toThrow(
+      /requires binSize to be a positive integer/,
+    );
+    expect(() => evaluateExpression({ $dateTrunc: { date: new Date(0), unit: 'day', timezone: 'UTC' } })).toThrow(/does not support timezone/);
+    expect(() => evaluateExpression({ $dateTrunc: ['x'] })).toThrow(/\$dateTrunc requires an object argument/);
+  });
+
   test('$literal returns its value without evaluation', () => {
     expect(evaluateExpression({ $literal: '$price' })).toBe('$price');
     expect(evaluateExpression({ $literal: { $add: [1, 2] } })).toEqual({ $add: [1, 2] });

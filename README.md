@@ -452,7 +452,7 @@ posts.aggregate([{ $project: { shared: { $setIntersection: ['$tags', '$featuredT
 
 #### Date
 
-`$year`, `$month`, `$dayOfMonth`, `$hour`, `$minute`, `$second`, `$dayOfWeek`, `$dayOfYear`, `$week`, `$isoWeek`, `$isoWeekYear`, `$isoDayOfWeek`, `$dateToString`, `$dateFromString`
+`$year`, `$month`, `$dayOfMonth`, `$hour`, `$minute`, `$second`, `$dayOfWeek`, `$dayOfYear`, `$week`, `$isoWeek`, `$isoWeekYear`, `$isoDayOfWeek`, `$dateToString`, `$dateFromString`, `$dateAdd`, `$dateSubtract`, `$dateDiff`, `$dateTrunc`
 
 ```javascript
 // Posts from 2024 — dates are stored as ISO strings, so $toDate converts first
@@ -468,6 +468,24 @@ posts.aggregate([{
 // Parse log strings, keeping the raw value when parsing fails
 logs.aggregate([{
   $project: { at: { $dateFromString: { dateString: '$timestamp', onError: '$timestamp' } } },
+}]);
+
+// Expected delivery 5 days after the order was placed
+orders.aggregate([{
+  $project: { dueDate: { $dateAdd: { startDate: { $toDate: '$createdAt' }, unit: 'day', amount: 5 } } },
+}]);
+
+// Group revenue by week, truncating timestamps to the week start
+orders.aggregate([{
+  $group: {
+    _id: { week: { $dateTrunc: { date: { $toDate: '$createdAt' }, unit: 'week' } } },
+    total: { $sum: '$amount' },
+  },
+}]);
+
+// Days between placing and shipping
+orders.aggregate([{
+  $project: { days: { $dateDiff: { startDate: { $toDate: '$createdAt' }, endDate: { $toDate: '$shippedAt' }, unit: 'day' } } },
 }]);
 ```
 
@@ -1113,9 +1131,9 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 94   | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 98   | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
-| Bundle size (gzipped) | ✅ ~14KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
+| Bundle size (gzipped) | ✅ ~16KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 
 Bundle sizes are measured the same way for every library: a full, minified ESM bundle built with esbuild and gzipped at level 9. For mingo this includes its complete default operator context; tree-shaking a custom context can reduce it.
 

@@ -878,6 +878,144 @@ const handleDateOperators = (op, expr, ctx) => {
   }
 };
 
+const WEEK_STARTS = {
+  sunday: 0, sun: 0, monday: 1, mon: 1, tuesday: 2, tue: 2, wednesday: 3, wed: 3,
+  thursday: 4, thu: 4, friday: 5, fri: 5, saturday: 6, sat: 6,
+};
+const DATE_UNITS = ['year', 'quarter', 'month', 'week', 'day', 'hour', 'minute', 'second', 'millisecond'];
+const UNIT_MS = { week: 604800000, day: 86400000, hour: 3600000, minute: 60000, second: 1000, millisecond: 1 };
+// MongoDB anchors $dateTrunc bins at 2000-01-01T00:00:00Z.
+const TRUNC_EPOCH_MS = Date.UTC(2000, 0, 1);
+const TRUNC_EPOCH_DAY = TRUNC_EPOCH_MS / 86400000;
+
+const addMonths = (date, months) => {
+  const total = date.getUTCFullYear() * 12 + date.getUTCMonth() + months;
+  const year = Math.floor(total / 12);
+  const month = total % 12;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const day = Math.min(date.getUTCDate(), lastDay);
+  return new Date(
+    Date.UTC(year, month, day, date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds(), date.getUTCMilliseconds()),
+  );
+};
+
+const diffBoundaries = (start, end, unit, startOfWeek) => {
+  if (unit === 'year') return end.getUTCFullYear() - start.getUTCFullYear();
+  if (unit === 'quarter')
+    return (
+      end.getUTCFullYear() * 4 + Math.floor(end.getUTCMonth() / 3) -
+      (start.getUTCFullYear() * 4 + Math.floor(start.getUTCMonth() / 3))
+    );
+  if (unit === 'month')
+    return (
+      end.getUTCFullYear() * 12 + end.getUTCMonth() - (start.getUTCFullYear() * 12 + start.getUTCMonth())
+    );
+  if (unit === 'week') {
+    const offset = (startOfWeek + 3) % 7;
+    return (
+      Math.floor((Math.floor(end.getTime() / 86400000) - offset) / 7) -
+      Math.floor((Math.floor(start.getTime() / 86400000) - offset) / 7)
+    );
+  }
+  if (unit === 'day')
+    return Math.floor(end.getTime() / 86400000) - Math.floor(start.getTime() / 86400000);
+  return Math.floor(end.getTime() / UNIT_MS[unit]) - Math.floor(start.getTime() / UNIT_MS[unit]);
+};
+
+const truncateDate = (date, unit, binSize, startOfWeek) => {
+  switch (unit) {
+    case 'year': {
+      const year = Math.floor((date.getUTCFullYear() - 2000) / binSize) * binSize + 2000;
+      return new Date(Date.UTC(year, 0, 1));
+    }
+    case 'quarter': {
+      const q = Math.floor((date.getUTCFullYear() * 4 + Math.floor(date.getUTCMonth() / 3) - 8000) / binSize) * binSize + 8000;
+      return new Date(Date.UTC(Math.floor(q / 4), (q % 4) * 3, 1));
+    }
+    case 'month': {
+      const m = Math.floor((date.getUTCFullYear() * 12 + date.getUTCMonth() - 24000) / binSize) * binSize + 24000;
+      return new Date(Date.UTC(Math.floor(m / 12), m % 12, 1));
+    }
+    case 'week': {
+      // Earliest startOfWeek day on or after 2000-01-01 (a Saturday).
+      const anchorDay = TRUNC_EPOCH_DAY + ((startOfWeek + 1) % 7);
+      const day = Math.floor(date.getTime() / 86400000);
+      return new Date((Math.floor((day - anchorDay) / (7 * binSize)) * 7 * binSize + anchorDay) * 86400000);
+    }
+    case 'day': {
+      const day = Math.floor((Math.floor(date.getTime() / 86400000) - TRUNC_EPOCH_DAY) / binSize) * binSize + TRUNC_EPOCH_DAY;
+      return new Date(day * 86400000);
+    }
+    default: {
+      const size = UNIT_MS[unit] * binSize;
+      return new Date(Math.floor((date.getTime() - TRUNC_EPOCH_MS) / size) * size + TRUNC_EPOCH_MS);
+    }
+  }
+};
+
+const handleDateArithmetic = (op, expr, ctx) => {
+  if (op !== '$dateAdd' && op !== '$dateSubtract' && op !== '$dateDiff' && op !== '$dateTrunc') return undefined;
+  const spec = expr[op];
+  if (typeOf(spec) !== 'object') throw new Error(`[expressions] ${op} requires an object argument`);
+  if (spec.timezone !== undefined) throw new Error(`[expressions] ${op} does not support timezone, only UTC`);
+
+  let startOfWeek = WEEK_STARTS.sunday;
+  if (op !== '$dateAdd' && op !== '$dateSubtract' && spec.startOfWeek !== undefined) {
+    const name = evaluateOperand(spec.startOfWeek, ctx);
+    if (name != null && typeOf(name) !== 'string') throw new Error(`[expressions] ${op} requires startOfWeek to be a weekday name`);
+    if (name != null) {
+      const day = WEEK_STARTS[name.toLowerCase()];
+      if (day === undefined) throw new Error(`[expressions] ${op} requires startOfWeek to be a weekday name`);
+      startOfWeek = day;
+    }
+  }
+
+  if (op === '$dateAdd' || op === '$dateSubtract') {
+    const start = evaluateOperand(spec.startDate, ctx);
+    const unit = evaluateOperand(spec.unit, ctx);
+    const amount = evaluateOperand(spec.amount, ctx);
+    if (start == null || unit == null || amount == null) return { result: null };
+    if (typeOf(start) !== 'date' && typeOf(start) !== 'number') throw new Error(`[expressions] ${op} requires startDate to be a date`);
+    if (typeOf(unit) !== 'string' || !DATE_UNITS.includes(unit)) throw new Error(`[expressions] ${op} requires unit to be a recognized date unit`);
+    if (!Number.isInteger(amount)) throw new Error(`[expressions] ${op} requires amount to be an integer`);
+    const date = parseDate(start);
+    if (isNaN(date.getTime())) throw new Error(`[expressions] ${op} requires a valid startDate`);
+    if (unit === 'year' || unit === 'quarter' || unit === 'month') {
+      const months = amount * (unit === 'year' ? 12 : unit === 'quarter' ? 3 : 1);
+      return { result: addMonths(date, op === '$dateAdd' ? months : -months) };
+    }
+    const ms = amount * UNIT_MS[unit];
+    return { result: new Date(date.getTime() + (op === '$dateAdd' ? ms : -ms)) };
+  }
+
+  if (op === '$dateDiff') {
+    const start = evaluateOperand(spec.startDate, ctx);
+    const end = evaluateOperand(spec.endDate, ctx);
+    const unit = evaluateOperand(spec.unit, ctx);
+    if (start == null || end == null || unit == null) return { result: null };
+    if ((typeOf(start) !== 'date' && typeOf(start) !== 'number') || (typeOf(end) !== 'date' && typeOf(end) !== 'number'))
+      throw new Error(`[expressions] $dateDiff requires startDate and endDate to be dates`);
+    if (typeOf(unit) !== 'string' || !DATE_UNITS.includes(unit)) throw new Error(`[expressions] $dateDiff requires unit to be a recognized date unit`);
+    const startDate = parseDate(start);
+    const endDate = parseDate(end);
+    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) throw new Error(`[expressions] $dateDiff requires valid dates`);
+    return { result: diffBoundaries(startDate, endDate, unit, startOfWeek) };
+  }
+
+  const value = evaluateOperand(spec.date, ctx);
+  const unit = evaluateOperand(spec.unit, ctx);
+  const binSize = spec.binSize !== undefined ? evaluateOperand(spec.binSize, ctx) : 1;
+  if (value == null || unit == null || binSize == null) return { result: null };
+  if (typeOf(value) !== 'date' && typeOf(value) !== 'number') throw new Error(`[expressions] $dateTrunc requires date to be a date`);
+  if (typeOf(unit) !== 'string' || unit === 'millisecond' || !DATE_UNITS.includes(unit))
+    throw new Error(`[expressions] $dateTrunc requires unit to be a recognized date unit except millisecond`);
+  if (!Number.isInteger(binSize) || binSize < 1) throw new Error(`[expressions] $dateTrunc requires binSize to be a positive integer`);
+  const date = parseDate(value);
+  if (isNaN(date.getTime())) throw new Error(`[expressions] $dateTrunc requires a valid date`);
+  if (unit === 'week' && spec.startOfWeek !== undefined && evaluateOperand(spec.startOfWeek, ctx) == null) return { result: null };
+  return { result: truncateDate(date, unit, binSize, startOfWeek) };
+};
+
 const handleTypeExtras = (op, expr, ctx) => {
   if (op === '$literal') return { result: expr[op] };
 
@@ -1147,6 +1285,7 @@ const evaluateExpression = (expr, ctx) => {
     handleStringOperators,
     handleArrayOperators,
     handleDateOperators,
+    handleDateArithmetic,
     handleTypeExtras,
     handleConditional,
     handleTypeConversion,
