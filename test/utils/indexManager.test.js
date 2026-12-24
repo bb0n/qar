@@ -109,7 +109,7 @@ describe('IndexManager', () => {
     manager.createIndex({ value: 1 });
 
     expect(manager.getCandidates({ value: { $eq: 2 } })).toEqual([items[1]]);
-    expect(manager.getCandidates({ value: { $gt: 1 } })).toBeNull();
+    expect(manager.getCandidates({ value: { $gt: 1 } })).toEqual([items[1], items[2]]);
     expect(manager.getCandidates({ value: { $unknown: 1 } })).toBeNull();
     expect(manager.getCandidates({ other: 2 })).toBeNull();
     expect(manager.getCandidates({ $or: [{ value: 1 }] })).toBeNull();
