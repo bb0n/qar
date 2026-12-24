@@ -1500,6 +1500,15 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $mergeObjects: [{ a: 1 }, 5] })).toThrow(/\$mergeObjects requires document inputs/);
   });
 
+  test('$mergeObjects keeps a own __proto__ key as data, never swapping the prototype', () => {
+    const src = JSON.parse('{"__proto__": {"polluted": true}}');
+    const out = evaluateExpression({ $mergeObjects: '$docs' }, { docs: [src] });
+    expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted')).toBe(false);
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+    // The key survives as an own data property, like JSON.parse does.
+    expect(Object.prototype.hasOwnProperty.call(out, '__proto__')).toBe(true);
+  });
+
   test('$objectToArray converts top-level fields to k/v pairs', () => {
     expect(evaluateExpression({ $objectToArray: { item: 'foo', qty: 25 } })).toEqual([
       { k: 'item', v: 'foo' },

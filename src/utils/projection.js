@@ -1,5 +1,5 @@
 import { evaluateCondition } from './applyQuery.js';
-import { getByPath, objClone, objValueResolve, setByPath } from './object.js';
+import { getByPath, objClone, objValueResolve, setByPath, setOwnProperty } from './object.js';
 import { typeOf } from './typeOf.js';
 
 const collectArrayFieldConditions = (query, arrayField, acc = []) => {
@@ -176,7 +176,10 @@ const buildInclude = (value, parts) => {
 const mergeInclude = (target, source) => {
   for (const key of Object.keys(source)) {
     const value = source[key];
-    const targetValue = target[key];
+    // Reading through the inherited '__proto__' getter would return
+    // Object.prototype for a key the target does not own, and merging into
+    // that pollutes every object. Only own properties participate.
+    const targetValue = hasOwn(target, key) ? target[key] : undefined;
     const isMergeableObject = (v) => typeOf(v) === 'object' && v !== null && !Array.isArray(v);
     if (Array.isArray(value) && Array.isArray(targetValue) && targetValue.length > 0) {
       for (let i = 0; i < value.length; i++) {
@@ -186,7 +189,7 @@ const mergeInclude = (target, source) => {
     } else if (isMergeableObject(value) && isMergeableObject(targetValue)) {
       mergeInclude(targetValue, value);
     } else {
-      target[key] = value;
+      setOwnProperty(target, key, value);
     }
   }
 };
@@ -294,7 +297,7 @@ const projectItem = (item = {}, projection, query = null) => {
     return result;
   }
 
-  for (const key of Object.keys(item)) result[key] = objClone(item[key]);
+  for (const key of Object.keys(item)) setOwnProperty(result, key, objClone(item[key]));
 
   for (const key of keys) {
     const v = projection[key];

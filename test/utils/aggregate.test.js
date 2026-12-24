@@ -530,6 +530,23 @@ describe('aggregate extended', () => {
     expect(res).toEqual([{ meta: { y: 2 }, a: 1 }]);
   });
 
+  test('aggregate $project exclusion deep-copies values, so the source stays untouched', () => {
+    const src = [{ meta: { x: 1, y: 2 }, a: 1 }];
+    const res = aggregate(src, [{ $project: { 'meta.x': 0 } }]);
+    expect(res).toEqual([{ meta: { y: 2 }, a: 1 }]);
+    // The exclusion must not reach the source through shared references.
+    expect(src).toEqual([{ meta: { x: 1, y: 2 }, a: 1 }]);
+  });
+
+  test('aggregate $project exclusion keeps a own __proto__ field without prototype swap', () => {
+    const docs = [JSON.parse('{"name":"x","__proto__":{"polluted":true}}')];
+    const res = aggregate(docs, [{ $project: { name: 0 } }]);
+    expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted')).toBe(false);
+    expect(res.length).toBe(1);
+    expect(Object.getPrototypeOf(res[0])).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(res[0], '__proto__')).toBe(true);
+  });
+
   test('aggregate $project exclusion breaks on null parent path', () => {
     const res = aggregate([{ a: null, keep: 1 }], [{ $project: { 'a.b.c': 0 } }]);
     expect(res).toEqual([{ a: null, keep: 1 }]);

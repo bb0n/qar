@@ -47,6 +47,9 @@ const getByPath = (obj, path) => {
 const deleteByPath = (obj, path) => {
   const parts = path.split('.');
   const last = parts.pop();
+  // setByPath refuses '__proto__' too: a delete of it can never be legitimate
+  // document field work, and refusing keeps prototype objects untouchable.
+  if (last === '__proto__') return;
   const parent = parts.length ? getByPath(obj, parts.join('.')) : obj;
   if (parent != null && Object.prototype.hasOwnProperty.call(parent, last)) delete parent[last];
 };
@@ -116,6 +119,22 @@ const sortDocuments = (docs, spec) => {
   });
 };
 
+// Assigns a value as an own data property. A doc-controlled '__proto__' key
+// would otherwise trigger the inherited setter and swap the target's
+// prototype (Object.assign and plain assignment both do).
+const setOwnProperty = (target, key, value) => {
+  if (key === '__proto__') {
+    Object.defineProperty(target, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    return;
+  }
+  target[key] = value;
+};
+
 const objClone = (obj, seen = new WeakMap()) => {
   if (obj == null) {
     return obj;
@@ -138,16 +157,7 @@ const objClone = (obj, seen = new WeakMap()) => {
     const keys = Object.keys(obj);
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i];
-      if (key === '__proto__') {
-        Object.defineProperty(clone, key, {
-          value: objClone(obj[key], seen),
-          writable: true,
-          enumerable: true,
-          configurable: true,
-        });
-      } else {
-        clone[key] = objClone(obj[key], seen);
-      }
+      setOwnProperty(clone, key, objClone(obj[key], seen));
     }
     return clone;
   }
@@ -209,5 +219,6 @@ export {
   objPathResolve,
   objValueResolve,
   setByPath,
+  setOwnProperty,
   sortDocuments,
 };

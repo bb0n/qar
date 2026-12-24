@@ -6,6 +6,7 @@ import {
   objPathResolve,
   objValueResolve,
   setByPath,
+  setOwnProperty,
   sortDocuments,
   deepEqual,
   isPlainObject,
@@ -81,6 +82,35 @@ describe('object helpers', () => {
     expect(obj).toEqual({ a: {}, nil: null });
     deleteByPath(obj, 'nil.x');
     expect(obj).toEqual({ a: {}, nil: null });
+  });
+
+  test('deleteByPath never touches prototypes, even through a own __proto__ data key', () => {
+    // Plain objects report '__proto__' as not own, so the delete is a no-op.
+    const plain = { a: 1 };
+    deleteByPath(plain, '__proto__.polluted');
+    expect(Object.prototype).not.toHaveProperty('polluted');
+
+    // Documents deserialized from JSON can carry an own '__proto__' data
+    // property; deleting through it must stay scoped to that object.
+    const jdoc = JSON.parse('{"a": {"__proto__": {"polluted": true}}}');
+    deleteByPath(jdoc, 'a.__proto__.polluted');
+    expect(Object.prototype).not.toHaveProperty('polluted');
+
+    // setByPath refuses '__proto__' writes, so the delete of one is refused too.
+    const doc = { a: { b: 1 } };
+    deleteByPath(doc, 'a.__proto__');
+    deleteByPath(doc, '__proto__');
+    expect(doc).toEqual({ a: { b: 1 } });
+    expect(Object.prototype).not.toHaveProperty('polluted');
+  });
+
+  test('setOwnProperty stores doc-controlled keys as own data properties', () => {
+    const target = {};
+    setOwnProperty(target, 'name', 1);
+    setOwnProperty(target, '__proto__', { x: 1 });
+    expect(Object.keys(target)).toContain('__proto__');
+    expect(Object.getPrototypeOf(target)).toBe(Object.prototype);
+    expect(target.name).toBe(1);
   });
 
   const pathResolveCases = [

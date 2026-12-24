@@ -33,6 +33,29 @@ describe('projection utility', () => {
     expect(projectItem(post, { tags: { $slice: [3, 100] } })).toEqual({ tags: [4, 5] });
   });
 
+  test('projections never merge through a own __proto__ key into Object.prototype', () => {
+    // Documents deserialized from JSON can carry an own '__proto__' data
+    // property. Merging a projected subtree for it must not route through the
+    // inherited getter (which returns Object.prototype) or the setter.
+    const doc = JSON.parse('{"name":"x","__proto__":{"polluted":true,"x":5}}');
+    const res = projectItem(doc, { '__proto__.x': 1 });
+    expect(Object.prototype).not.toHaveProperty('polluted');
+    expect(Object.prototype).not.toHaveProperty('x');
+    expect(Object.getPrototypeOf(res)).toBe(Object.prototype);
+    expect(res.name).toBeUndefined();
+    // The subtree is kept as an own data property, like JSON.parse does.
+    expect(Object.prototype.hasOwnProperty.call(res, '__proto__')).toBe(true);
+  });
+
+  test('exclusion projection copies a own __proto__ field without swapping the prototype', () => {
+    const doc = JSON.parse('{"name":"x","__proto__":{"polluted":true}}');
+    const res = projectItem(doc, { name: 0 });
+    expect(Object.prototype).not.toHaveProperty('polluted');
+    expect(Object.getPrototypeOf(res)).toBe(Object.prototype);
+    // The field survives the deep copy as an own data property.
+    expect(Object.prototype.hasOwnProperty.call(res, '__proto__')).toBe(true);
+  });
+
   test('$slice rejects invalid specs like MongoDB', () => {
     const post = { tags: [1, 2, 3] };
     expect(() => projectItem(post, { tags: { $slice: [1, -2] } })).toThrow(/\$slice/);

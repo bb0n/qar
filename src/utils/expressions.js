@@ -1,4 +1,4 @@
-import { deepEqual, objValueResolve, sortDocuments } from './object.js';
+import { deepEqual, objValueResolve, setOwnProperty, sortDocuments } from './object.js';
 import { typeOf } from './typeOf.js';
 import { bsonCompare } from './compare.js';
 
@@ -1217,7 +1217,9 @@ const handleTypeExtras = (op, expr, ctx) => {
     for (const doc of docs) {
       if (doc == null) continue;
       if (typeOf(doc) !== 'object') throw new Error(`[expressions] $mergeObjects requires document inputs`);
-      Object.assign(out, doc);
+      // Own-property assignment only: Object.assign would route a doc-controlled
+      // '__proto__' key through the inherited setter.
+      for (const key of Object.keys(doc)) setOwnProperty(out, key, doc[key]);
     }
     return { result: out };
   }

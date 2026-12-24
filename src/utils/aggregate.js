@@ -1,6 +1,6 @@
 import { applyQuery } from './applyQuery.js';
 import { evaluateExpression, evaluateOperand } from './expressions.js';
-import { deepEqual, deleteByPath, isPlainObject, objClone, objValueResolve, setByPath, sortDocuments } from './object.js';
+import { deepEqual, deleteByPath, isPlainObject, objClone, objValueResolve, setByPath, setOwnProperty, sortDocuments } from './object.js';
 import { bsonCompare } from './compare.js';
 import { typeOf } from './typeOf.js';
 
@@ -294,7 +294,9 @@ const projectStage = (docs, spec) => {
       return out;
     }
 
-    for (const key of Object.keys(d)) out[key] = d[key];
+    // Deep-copy excluded values: deleteByPath below must not reach into the
+    // source documents through shared references.
+    for (const key of Object.keys(d)) setOwnProperty(out, key, objClone(d[key]));
 
     for (const [k, v] of entries) {
       deleteByPath(out, k);
