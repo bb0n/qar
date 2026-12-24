@@ -85,10 +85,11 @@ describe('applyQuery', () => {
     expect(res).toEqual([a[0], a[2]]);
   });
 
-  test.concurrent('returns full collection for non-object query', () => {
+  test.concurrent('returns no matches for non-object query', () => {
     const a = [{ x: 1 }];
-    const res = applyQuery(a, null);
-    expect(res).toEqual(a);
+    expect(applyQuery(a, null)).toEqual([]);
+    expect(applyQuery(a, 'invalid')).toEqual([]);
+    expect(applyQuery(a, 42)).toEqual([]);
   });
 
   // Edge cases
