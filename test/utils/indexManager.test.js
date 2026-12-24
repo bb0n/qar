@@ -492,6 +492,20 @@ describe('IndexManager', () => {
     expect(() => manager.createIndex({ email: 1 }, { sparse: true, partialFilterExpression: { active: true } }))
       .toThrow(/cannot be combined/);
   });
+  
+  test('wraps unsupported partial-filter values in an index definition error', () => {
+    const manager = new IndexManager([{ active: true, email: 'a@example.com' }]);
+    expect(() => manager.createIndex({ email: 1 }, {
+      partialFilterExpression: { active: new Map() },
+    })).toThrow(/partialFilterExpression contains an unsupported value/);
+  });
+
+  test('falls back when a query cannot be compared safely with a partial filter', () => {
+    const manager = new IndexManager([{ active: true, email: 'a@example.com' }]);
+    manager.createIndex({ email: 1 }, { partialFilterExpression: { active: true } });
+    expect(manager.getCandidates({ active: () => true, email: 'a@example.com' })).toBeNull();
+  });
+
   test('multikey indexes union array elements for $in and intersect them for $all', () => {
     const items = [
       { id: 1, tags: ['a', 'b'] },
@@ -509,6 +523,39 @@ describe('IndexManager', () => {
     expect(manager.getCandidates({ tags: { $nin: ['a'] } })).toBeNull();
     expect(manager.getCandidates({ tags: { $all: [] } })).toBeNull();
   });
+  
+  test('falls back when a membership operand cannot be encoded as an index key', () => {
+    const manager = new IndexManager([{ tags: ['a', 'b'] }]);
+    manager.createIndex({ tags: 1 });
+    expect(manager.getCandidates({ tags: { $in: [new Map()] } })).toBeNull();
+  });
+
+  test('uses equality-prefix candidates when unique or sparse $in includes undefined', () => {
+    const uniqueItems = [
+      { id: 1, tenant: 'a', email: 'alice@example.com' },
+      { id: 2, tenant: 'a' },
+      { id: 3, tenant: 'b', email: 'bob@example.com' },
+    ];
+    const unique = new IndexManager(uniqueItems);
+    unique.createIndex({ tenant: 1, email: 1 }, { unique: true });
+    expect(unique.getCandidates({
+      tenant: 'a',
+      email: { $in: [undefined, 'alice@example.com'] },
+    })).toEqual([uniqueItems[0], uniqueItems[1]]);
+
+    const sparseItems = [
+      { id: 1, tenant: 'a', email: 'alice@example.com' },
+      { id: 2, tenant: 'a' },
+      { id: 3, tenant: 'b', email: 'bob@example.com' },
+    ];
+    const sparse = new IndexManager(sparseItems);
+    sparse.createIndex({ tenant: 1, email: 1 }, { sparse: true });
+    expect(sparse.getCandidates({
+      tenant: 'a',
+      email: { $in: [undefined, 'alice@example.com'] },
+    })).toEqual([sparseItems[0], sparseItems[1]]);
+  });
+
 
   test('compound multikey indexes support membership after an equality prefix', () => {
     const items = [
