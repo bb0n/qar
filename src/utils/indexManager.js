@@ -19,6 +19,9 @@ const queryOperators = new Set([
   '$regex',
 ]);
 
+const rangeOperators = ['$gt', '$gte', '$lt', '$lte'];
+const comparableTypes = new Set(['boolean', 'date', 'number', 'string']);
+
 const canonicalIndexValue = (value, ancestors = new WeakSet()) => {
   const type = typeOf(value);
 
@@ -103,6 +106,87 @@ const getEqualityValue = (condition) => {
   return { supported: false };
 };
 
+const getRangeQuery = (condition) => {
+  if (typeOf(condition) !== 'object' || condition === null) return null;
+
+  const bounds = rangeOperators
+    .filter((operator) => Object.prototype.hasOwnProperty.call(condition, operator))
+    .map((operator) => ({ operator, value: condition[operator] }));
+
+  if (bounds.length === 0) return null;
+
+  const types = new Set(bounds.map(({ value }) => typeOf(value)));
+  if (types.size !== 1) return { impossible: true };
+
+  const [type] = types;
+  if (!comparableTypes.has(type)) return null;
+
+  if (
+    (type === 'number' && bounds.some(({ value }) => Number.isNaN(value))) ||
+    (type === 'date' && bounds.some(({ value }) => Number.isNaN(value.getTime())))
+  ) {
+    return { impossible: true };
+  }
+
+  return { type, bounds };
+};
+
+const comparableValue = (value) => (typeOf(value) === 'date' ? value.getTime() : value);
+
+const compareValues = (left, right) => {
+  const a = comparableValue(left);
+  const b = comparableValue(right);
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+};
+
+const lowerBound = (entries, value) => {
+  let low = 0;
+  let high = entries.length;
+
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (compareValues(entries[middle].value, value) < 0) low = middle + 1;
+    else high = middle;
+  }
+
+  return low;
+};
+
+const upperBound = (entries, value) => {
+  let low = 0;
+  let high = entries.length;
+
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (compareValues(entries[middle].value, value) <= 0) low = middle + 1;
+    else high = middle;
+  }
+
+  return low;
+};
+
+const getRangeCandidates = (index, range) => {
+  if (range.impossible) return [];
+
+  const entries = index.sortedEntriesByType.get(range.type) || [];
+  let start = 0;
+  let end = entries.length;
+
+  for (const { operator, value } of range.bounds) {
+    if (operator === '$gt') start = Math.max(start, upperBound(entries, value));
+    else if (operator === '$gte') start = Math.max(start, lowerBound(entries, value));
+    else if (operator === '$lt') end = Math.min(end, lowerBound(entries, value));
+    else if (operator === '$lte') end = Math.min(end, upperBound(entries, value));
+  }
+
+  const records = [];
+  for (const entry of entries.slice(start, end)) records.push(...entry.records);
+  records.sort((left, right) => left.position - right.position);
+  return records.map(({ document }) => document);
+};
+
 class IndexManager {
   constructor(items = []) {
     this._items = items;
@@ -143,14 +227,29 @@ class IndexManager {
     }
 
     const entries = new Map();
-    for (const item of this._items) {
-      const value = objValueResolve(item, field);
+    for (let position = 0; position < this._items.length; position++) {
+      const document = this._items[position];
+      const value = objValueResolve(document, field);
       const key = canonicalIndexValue(value);
-      if (!entries.has(key)) entries.set(key, []);
-      entries.get(key).push(item);
+      if (!entries.has(key)) entries.set(key, { value, records: [] });
+      entries.get(key).records.push({ position, document });
     }
 
-    this._indexes.set(name, { name, field, direction, entries });
+    const sortedEntriesByType = new Map();
+    for (const entry of entries.values()) {
+      const type = typeOf(entry.value);
+      if (!comparableTypes.has(type)) continue;
+      if (type === 'number' && Number.isNaN(entry.value)) continue;
+      if (type === 'date' && Number.isNaN(entry.value.getTime())) continue;
+      if (!sortedEntriesByType.has(type)) sortedEntriesByType.set(type, []);
+      sortedEntriesByType.get(type).push(entry);
+    }
+
+    for (const sortedEntries of sortedEntriesByType.values()) {
+      sortedEntries.sort((left, right) => compareValues(left.value, right.value));
+    }
+
+    this._indexes.set(name, { name, field, direction, entries, sortedEntriesByType });
     return name;
   }
 
@@ -199,17 +298,25 @@ class IndexManager {
     for (const index of this._indexes.values()) {
       if (!Object.prototype.hasOwnProperty.call(query, index.field)) continue;
 
-      const lookup = getEqualityValue(query[index.field]);
-      if (!lookup.supported) continue;
+      const condition = query[index.field];
+      const equality = getEqualityValue(condition);
+      let candidates = null;
 
-      let key;
-      try {
-        key = canonicalIndexValue(lookup.value);
-      } catch {
-        continue;
+      if (equality.supported) {
+        let key;
+        try {
+          key = canonicalIndexValue(equality.value);
+        } catch {
+          continue;
+        }
+        const entry = index.entries.get(key);
+        candidates = entry ? entry.records.map(({ document }) => document) : [];
+      } else {
+        const range = getRangeQuery(condition);
+        if (range === null) continue;
+        candidates = getRangeCandidates(index, range);
       }
 
-      const candidates = index.entries.get(key) || [];
       if (bestCandidates === null || candidates.length < bestCandidates.length) {
         bestCandidates = candidates;
       }

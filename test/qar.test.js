@@ -98,6 +98,26 @@ describe('Qar convenience methods', () => {
   });
 
 
+
+  test('single-field indexes accelerate range queries without changing source order', () => {
+    const source = [
+      { id: 1, age: 40, active: true },
+      { id: 2, age: 10, active: true },
+      { id: 3, age: 30, active: true },
+      { id: 4, age: 20, active: false },
+    ];
+    const q = new Qar(source);
+    q.createIndex({ age: -1 });
+
+    const query = { age: { $gte: 20, $lt: 40 }, active: true };
+    const getCandidates = jest.spyOn(q._indexManager, 'getCandidates');
+
+    expect(q.find(query).toArray()).toEqual([source[2]]);
+    expect(q.count({ age: { $gte: 10, $lte: 30 } })).toBe(3);
+    expect(q.exists({ age: { $gt: 40 } })).toBe(false);
+    expect(getCandidates).toHaveBeenCalledWith(query);
+  });
+
   test('find delegates indexed candidate selection to the Qar-owned index manager', () => {
     const q = new Qar([{ value: 'x' }, { value: 'y' }]);
     q.createIndex({ value: 1 });

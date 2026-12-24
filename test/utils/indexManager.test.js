@@ -29,6 +29,80 @@ describe('IndexManager', () => {
     expect(manager.getCandidates({ sparse: [undefined, 'x'] })).toEqual([items[4]]);
   });
 
+
+  test('uses numeric range bounds and preserves source document order', () => {
+    const items = [
+      { id: 1, score: 40 },
+      { id: 2, score: 10 },
+      { id: 3, score: 30 },
+      { id: 4, score: 20 },
+      { id: 5, score: 40 },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ score: 1 });
+
+    expect(manager.getCandidates({ score: { $gt: 10, $lt: 40 } })).toEqual([items[2], items[3]]);
+    expect(manager.getCandidates({ score: { $gte: 20, $lte: 40 } })).toEqual([
+      items[0], items[2], items[3], items[4]
+    ]);
+    expect(manager.getCandidates({ score: { $gt: 40 } })).toEqual([]);
+  });
+
+
+  test('excludes NaN and invalid dates from sorted range entries', () => {
+    const items = [
+      { value: NaN },
+      { value: 3 },
+      { value: 1 },
+      { value: new Date('invalid') },
+      { value: new Date('2024-01-01') },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ value: 1 });
+
+    expect(manager.getCandidates({ value: { $gte: 1 } })).toEqual([items[1], items[2]]);
+  });
+
+  test('uses string and date range bounds', () => {
+    const items = [
+      { name: 'zoe', createdAt: new Date('2024-03-01') },
+      { name: 'alice', createdAt: new Date('2024-01-01') },
+      { name: 'maria', createdAt: new Date('2024-02-01') },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ name: 1 });
+    manager.createIndex({ createdAt: -1 });
+
+    expect(manager.getCandidates({ name: { $gte: 'm', $lt: 'z' } })).toEqual([items[0], items[2]]);
+    expect(manager.getCandidates({ createdAt: { $gt: new Date('2024-01-01') } })).toEqual([
+      items[0], items[2]
+    ]);
+  });
+
+  test('skips range optimization for unsupported or inconsistent bound types', () => {
+    const items = [{ value: 1 }, { value: '2' }, { value: 3 }];
+    const manager = new IndexManager(items);
+    manager.createIndex({ value: 1 });
+
+    expect(manager.getCandidates({ value: { $gt: { amount: 1 } } })).toBeNull();
+    expect(manager.getCandidates({ value: { $gt: 1, $lt: '3' } })).toEqual([]);
+    expect(manager.getCandidates({ value: { $gt: NaN } })).toEqual([]);
+    expect(manager.getCandidates({ value: { $gt: new Date('invalid') } })).toEqual([]);
+  });
+
+  test('combines range candidates with additional query conditions', () => {
+    const items = [
+      { id: 1, age: 20, active: false },
+      { id: 2, age: 25, active: true },
+      { id: 3, age: 35, active: true },
+    ];
+    const manager = new IndexManager(items);
+    manager.createIndex({ age: 1 });
+
+    const candidates = manager.getCandidates({ age: { $gte: 18, $lt: 30 }, active: true });
+    expect(candidates).toEqual([items[0], items[1]]);
+  });
+
   test('uses $eq lookups and skips non-equality conditions', () => {
     const items = [{ value: 1 }, { value: 2 }, { value: 3 }];
     const manager = new IndexManager(items);
