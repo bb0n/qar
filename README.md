@@ -754,6 +754,9 @@ Qar fails fast: shapes that MongoDB rejects throw an error instead of silently r
 | Non-numeric operand in `$add` / `$subtract` / `$multiply` / `$divide` / `$mod` | Throws, like MongoDB              |
 | `$divide` or `$mod` by zero                                                    | Throws                            |
 | Unsupported input in `$toDate` / `$toInt` / `$toString` / …                    | Throws, like MongoDB's `$convert` |
+| Invalid ISO calendar dates (e.g. `2017-02-30`) in `$toDate` / `$dateFromString` / `$convert` to date | Throws instead of silently rolling over |
+| `$filter` `limit` that is not a positive integer (`null` means no limit)        | Throws, like MongoDB              |
+| `$range` output exceeding 100,000,000 elements                                 | Throws (memory guard)             |
 | Invalid query operator operand (e.g. non-array `$in` value)                    | Evaluates to no match             |
 | `null` / missing input in `$to*` conversions                                   | Returns `null`, like `$convert`   |
 

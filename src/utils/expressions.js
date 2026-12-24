@@ -3,8 +3,9 @@ import { typeOf } from './typeOf.js';
 import { bsonCompare } from './compare.js';
 
 const MIN_OPERAND_COUNT = 2;
-const DEFAULT_INDEX = 0;
 const MIN_SUBSTR_ARGS = 3;
+// Bound for $range output, mirroring MongoDB's memory-limited range rejection.
+const MAX_RANGE_ELEMENTS = 100_000_000;
 
 const rootDocument = (ctx) => {
   if (!('__vars' in ctx)) return ctx;
@@ -13,11 +14,7 @@ const rootDocument = (ctx) => {
   return doc;
 };
 
-const parseDate = (value) => {
-  if (typeOf(value) === 'string' && !/^\d{4}-\d{2}-\d{2}/.test(value))
-    throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to date`);
-  return new Date(value);
-};
+const parseDate = (value) => new Date(value);
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -89,9 +86,23 @@ const formatDateString = (date, format) =>
     }
   });
 
+const daysInMonth = (year, month) => new Date(Date.UTC(year, month, 0)).getUTCDate();
+
+// Lenient Date parsing rolls 2017-02-30 over to March 2: reject such strings upfront.
+const isoDateOutOfRange = (value) => {
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  return month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month);
+};
+
 const parseDateString = (value) => {
   if (/^\d{4}-\d{2}-\d{2}/.test(value)) {
     // ISO input: a date-only or offset-less date-time is interpreted as UTC, as MongoDB does.
+    // Validate the calendar date first: lenient parsing rolls 2017-02-30 over to March 2.
+    if (isoDateOutOfRange(value)) {
+      throw new Error(`[expressions] $dateFromString: "${value}" is out of range`);
+    }
     if (/Z$/i.test(value) || /[+-]\d{2}:?\d{2}$/.test(value)) return new Date(value);
     return new Date(value.length === 10 ? `${value}T00:00:00Z` : `${value}Z`);
   }
@@ -105,6 +116,7 @@ const parseDateString = (value) => {
 const parseDateWithFormat = (value, format) => {
   const specs = {
     Y: '(\\d{4})',
+    G: '(\\d{4})',
     m: '(\\d{2})',
     d: '(\\d{2})',
     H: '(\\d{2})',
@@ -112,6 +124,14 @@ const parseDateWithFormat = (value, format) => {
     S: '(\\d{2})',
     L: '(\\d{3})',
     b: '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)',
+    B: '(january|february|march|april|may|june|july|august|september|october|november|december)',
+    j: '(\\d{1,3})',
+    w: '(\\d)',
+    u: '(\\d)',
+    U: '(\\d{2})',
+    V: '(\\d{2})',
+    z: '([+-]\\d{4}|Z)',
+    Z: '([+-]?\\d{1,4})',
   };
   const groups = [];
   let pattern = '';
@@ -132,14 +152,57 @@ const parseDateWithFormat = (value, format) => {
   const match = new RegExp(`^${pattern}$`, 'i').exec(value);
   if (!match) throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
   const parts = { Y: 1970, m: 1, d: 1, H: 0, M: 0, S: 0, L: 0 };
+  let dayOfYear = null;
+  let offsetMinutes = 0;
   groups.forEach((spec, i) => {
-    const key = spec === 'b' ? 'm' : spec;
-    parts[key] =
-      spec === 'b' ? MONTHS.findIndex((m) => m.toLowerCase().startsWith(match[i + 1].toLowerCase())) + 1 : Number(match[i + 1]);
+    const raw = match[i + 1];
+    if (spec === 'b' || spec === 'B') {
+      parts.m = MONTHS.findIndex((m) => m.toLowerCase().startsWith(raw.toLowerCase())) + 1;
+    } else if (spec === 'j') {
+      dayOfYear = Number(raw);
+    } else if (spec === 'z') {
+      // The engine is UTC-only: a nonzero offset still shifts the parsed time.
+      const sign = raw[0] === '-' ? -1 : 1;
+      offsetMinutes = sign * (Number(raw.slice(1, 3)) * 60 + Number(raw.slice(3)));
+    } else if (spec === 'Z') {
+      offsetMinutes = Number(raw) || 0;
+    } else if (spec === 'w' || spec === 'u') {
+      if (Number(raw) < 1 || Number(raw) > 7) {
+        throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
+      }
+    } else if (spec === 'U') {
+      if (Number(raw) < 0 || Number(raw) > 53) {
+        throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
+      }
+    } else if (spec === 'V') {
+      if (Number(raw) < 1 || Number(raw) > 53) {
+        throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
+      }
+    } else if (spec === 'G') {
+      // The ISO year acts as the calendar year in a UTC-only engine.
+      parts.Y = Number(raw);
+    } else {
+      parts[spec] = Number(raw);
+    }
   });
-  if (parts.m < 1 || parts.m > 12 || parts.d < 1 || parts.d > 31 || parts.H > 23 || parts.M > 59 || parts.S > 60)
+  if (dayOfYear != null) {
+    // A day-of-year specifier replaces the month/day fields, like MongoDB.
+    const leap = (parts.Y % 4 === 0 && parts.Y % 100 !== 0) || parts.Y % 400 === 0;
+    if (dayOfYear < 1 || dayOfYear > (leap ? 366 : 365)) {
+      throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
+    }
+    let month = 1;
+    let day = dayOfYear;
+    while (day > daysInMonth(parts.Y, month)) {
+      day -= daysInMonth(parts.Y, month);
+      month++;
+    }
+    parts.m = month;
+    parts.d = day;
+  }
+  if (parts.m < 1 || parts.m > 12 || parts.d < 1 || parts.d > daysInMonth(parts.Y, parts.m) || parts.H > 23 || parts.M > 59 || parts.S > 60)
     throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
-  return new Date(Date.UTC(parts.Y, parts.m - 1, parts.d, parts.H, parts.M, parts.S, parts.L));
+  return new Date(Date.UTC(parts.Y, parts.m - 1, parts.d, parts.H, parts.M, parts.S, parts.L) - offsetMinutes * 60000);
 };
 
 const utf8Bytes = (str) => {
@@ -556,12 +619,28 @@ const handleStringOperators = (op, expr, ctx) => {
     const args = expr[op];
     if (typeOf(args) !== 'array' || args.length < MIN_OPERAND_COUNT || args.length > 4)
       throw new Error(`[expressions] $indexOfCP requires an array of 2 to 4 operands`);
-    const sourceString = String(evaluateOperand(args[0], ctx));
-    const substring = String(evaluateOperand(args[1], ctx));
-    const start = args.length > 2 ? Number(evaluateOperand(args[2], ctx)) || DEFAULT_INDEX : DEFAULT_INDEX;
-    const end = args.length > 3 ? Number(evaluateOperand(args[3], ctx)) : undefined;
-    const bounded = end === undefined ? sourceString : sourceString.slice(0, Math.max(0, end));
-    return { result: bounded.indexOf(substring, start) };
+    const sourceString = evaluateOperand(args[0], ctx);
+    // A nullish string yields null, like MongoDB; other non-strings throw.
+    if (sourceString == null) return { result: null };
+    if (typeOf(sourceString) !== 'string') throw new Error(`[expressions] $indexOfCP requires a string argument`);
+    const substring = evaluateOperand(args[1], ctx);
+    if (typeOf(substring) !== 'string') throw new Error(`[expressions] $indexOfCP requires a string argument`);
+    let start = 0;
+    let end = sourceString.length;
+    if (args.length > 2) {
+      start = evaluateOperand(args[2], ctx);
+      if (typeOf(start) !== 'number' || !Number.isInteger(start) || start < 0) {
+        throw new Error(`[expressions] $indexOfCP requires a non-negative integer start`);
+      }
+      if (args.length > 3) {
+        end = evaluateOperand(args[3], ctx);
+        if (typeOf(end) !== 'number' || !Number.isInteger(end) || end < 0) {
+          throw new Error(`[expressions] $indexOfCP requires a non-negative integer end`);
+        }
+      }
+    }
+    if (start > end) return { result: -1 };
+    return { result: sourceString.slice(0, end).indexOf(substring, start) };
   }
 
   if (op === '$indexOfBytes') {
@@ -710,14 +789,26 @@ const handleArrayOperators = (op, expr, ctx) => {
     const spec = expr[op];
     if (typeOf(spec) !== 'object') throw new Error(`[expressions] $filter requires an object argument`);
     const input = evaluateOperand(spec.input, ctx);
+    // A nullish input yields null, like MongoDB.
+    if (input == null) return { result: null };
     if (typeOf(input) !== 'array') throw new Error(`[expressions] $filter requires an array input`);
     const as = spec.as || 'this';
     const cond = spec.cond;
-    const limit = spec.limit !== undefined ? Number(evaluateOperand(spec.limit, ctx)) : Infinity;
-    return {
-      result: input.filter((el, i) =>
-        Boolean(evaluateExpression(cond, localScope(ctx, { [as]: el, index: i }))),
-      ).slice(0, Number.isFinite(limit) ? limit : undefined),
+    // An explicitly null limit means no limit; otherwise it must be a positive integer.
+    let limit = Infinity;
+    if (spec.limit !== undefined) {
+      const limitValue = evaluateOperand(spec.limit, ctx);
+      if (limitValue !== null && limitValue !== undefined) {
+        if (typeOf(limitValue) !== 'number' || !Number.isInteger(limitValue) || limitValue < 1) {
+          throw new Error(`[expressions] $filter limit must resolve to a positive integer`);
+        }
+        limit = limitValue;
+      }
+    }
+    return {
+      result: input
+        .filter((el, i) => Boolean(evaluateExpression(cond, localScope(ctx, { [as]: el, index: i }))))
+        .slice(0, limit),
     };
   }
 
@@ -725,10 +816,12 @@ const handleArrayOperators = (op, expr, ctx) => {
     const spec = expr[op];
     if (typeOf(spec) !== 'object') throw new Error(`[expressions] $map requires an object argument`);
     const input = evaluateOperand(spec.input, ctx);
+    // A nullish input yields null, like MongoDB.
+    if (input == null) return { result: null };
     if (typeOf(input) !== 'array') throw new Error(`[expressions] $map requires an array input`);
     const as = spec.as || 'this';
     const inExpr = spec.in;
-    return {
+    return {
       result: input.map((el, i) => evaluateExpression(inExpr, localScope(ctx, { [as]: el, index: i }))),
     };
   }
@@ -736,7 +829,10 @@ const handleArrayOperators = (op, expr, ctx) => {
   if (op === '$reduce') {
     const spec = expr[op];
     if (typeOf(spec) !== 'object') throw new Error(`[expressions] $reduce requires an object argument`);
+    if (spec.initialValue === undefined) throw new Error(`[expressions] $reduce requires an initialValue field`);
     const input = evaluateOperand(spec.input, ctx);
+    // A nullish input yields null, like MongoDB.
+    if (input == null) return { result: null };
     if (typeOf(input) !== 'array') throw new Error(`[expressions] $reduce requires an array input`);
     const inExpr = spec.in;
     const initial = evaluateOperand(spec.initialValue, ctx);
@@ -798,6 +894,10 @@ const handleArrayOperators = (op, expr, ctx) => {
     if (!Number.isInteger(start) || !Number.isInteger(end))
       throw new Error(`[expressions] $range requires integer start and end arguments`);
     if (!Number.isInteger(step) || step === 0) throw new Error(`[expressions] $range requires a non-zero integer step`);
+    // Cap the element count so a single expression cannot hang or OOM the
+    // process; MongoDB rejects oversized ranges instead of attempting them.
+    const elementCount = Math.ceil(Math.abs(end - start) / Math.abs(step));
+    if (elementCount > MAX_RANGE_ELEMENTS) throw new Error(`[expressions] $range result exceeds the ${MAX_RANGE_ELEMENTS} element limit`);
     const result = [];
     for (let i = start; step > 0 ? i < end : i > end; i += step) result.push(i);
     return { result };
@@ -869,16 +969,17 @@ const handleDateOperators = (op, expr, ctx) => {
   if (op === '$dateToString') {
     const spec = expr[op];
     if (typeOf(spec) !== 'object') throw new Error(`[expressions] $dateToString requires an object argument`);
-    if (spec.date === undefined) throw new Error(`[expressions] $dateToString requires a date field`);
+    // A missing date field is treated like a nullish date: onNull (or null) applies.
+    const value = spec.date === undefined ? null : evaluateOperand(spec.date, ctx);
     if (spec.format !== undefined && typeOf(evaluateOperand(spec.format, ctx)) !== 'string')
       throw new Error(`[expressions] $dateToString requires format to be a string`);
-    const value = evaluateOperand(spec.date, ctx);
     if (value == null) return { result: spec.onNull !== undefined ? evaluateOperand(spec.onNull, ctx) : null };
     if (typeOf(value) !== 'date' && typeOf(value) !== 'number')
       throw new Error(`[expressions] $dateToString requires a date or numeric argument`);
     const date = parseDate(value);
     if (isNaN(date.getTime())) throw new Error(`[expressions] $dateToString requires a valid date`);
-    return { result: formatDateString(date, spec.format !== undefined ? evaluateOperand(spec.format, ctx) : '%Y-%m-%dT%H:%M:%S.%LZ') };
+    const format = spec.format !== undefined ? evaluateOperand(spec.format, ctx) : '%Y-%m-%dT%H:%M:%S.%LZ';
+    return { result: formatDateString(date, format) };
   }
 
   if (op === '$dateFromString') {
@@ -1190,8 +1291,10 @@ const convertNumeric = (value, target) => {
   if (value == null) return null;
   if (typeOf(value) === 'boolean') return value ? 1 : 0;
   if (typeOf(value) === 'number') {
+    // A double-to-double (or decimal) conversion is a no-op, even for NaN and Infinity.
+    if (target === 'double' || target === 'decimal') return value;
     if (!Number.isFinite(value)) throw new Error(`[expressions] cannot convert ${value} to ${target}`);
-    return target === 'int' ? Math.trunc(value) : value;
+    return Math.trunc(value);
   }
   if (typeOf(value) === 'string') {
     const text = value.trim();
@@ -1205,6 +1308,8 @@ const convertNumeric = (value, target) => {
 };
 
 const convertToType = (value, to) => {
+  if (!['double', 'decimal', 'int', 'long', 'string', 'bool', 'date'].includes(to))
+    throw new Error(`[expressions] unsupported conversion to: ${to}`);
   const kind = typeOf(value);
   const sameType = { string: 'string', boolean: 'bool', date: 'date' };
   if (sameType[kind] === to) return value;
@@ -1228,20 +1333,25 @@ const convertToType = (value, to) => {
     return String(value);
   }
   if (to === 'bool') {
-    if (kind === 'string') {
-      if (value === 'true') return true;
-      if (value === 'false') return false;
-      throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to bool`);
-    }
+    // MongoDB converts every string (including 'false' and '') and every
+    // date/array/object to true; only numbers follow zero/nonzero rules.
+    if (kind === 'string' || kind === 'date' || kind === 'array' || kind === 'object') return true;
     if (kind !== 'number') throw new Error(`[expressions] $convert does not support conversion to bool from: ${kind}`);
     return value !== 0;
   }
   if (to === 'date') {
+    // Only numbers, dates and ISO-prefixed strings convert to date; booleans and
+    // other types throw, like MongoDB.
+    const kind2 = typeOf(value);
+    if (kind2 !== 'number' && kind2 !== 'date' && !(kind2 === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)))
+      throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to date`);
+    // Lenient parsing rolls invalid ISO dates over: validate the calendar date first.
+    if (kind2 === 'string' && isoDateOutOfRange(value))
+      throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to date`);
     const d = parseDate(value);
     if (isNaN(d.getTime())) throw new Error(`[expressions] cannot convert ${JSON.stringify(value)} to date`);
     return d;
   }
-  throw new Error(`[expressions] unsupported conversion to: ${to}`);
 };
 
 const handleTypeConversion = (op, expr, ctx) => {
@@ -1271,6 +1381,13 @@ const handleTypeConversion = (op, expr, ctx) => {
   if (op === '$toDate') {
     const v = evaluateOperand(expr[op], ctx);
     if (v == null) return { result: null };
+    // Booleans and other non-date-like types throw, like MongoDB.
+    const kind = typeOf(v);
+    if (kind !== 'number' && kind !== 'date' && !(kind === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)))
+      throw new Error(`[expressions] cannot convert ${JSON.stringify(v)} to date`);
+    // Lenient parsing rolls invalid ISO dates over: validate the calendar date first.
+    if (kind === 'string' && isoDateOutOfRange(v))
+      throw new Error(`[expressions] cannot convert ${JSON.stringify(v)} to date`);
     const d = parseDate(v);
     if (isNaN(d.getTime())) throw new Error(`[expressions] cannot convert ${JSON.stringify(v)} to date`);
     return { result: d };
@@ -1354,20 +1471,37 @@ const handleStringHelpers = (op, expr, ctx) => {
     const args = expr[op];
     if (typeOf(args) !== 'array' || args.length < MIN_SUBSTR_ARGS)
       throw new Error(`[expressions] $substr requires an array of at least ${MIN_SUBSTR_ARGS} arguments`);
-    const str = String(evaluateOperand(args[0], ctx));
-    const start = Number(evaluateOperand(args[1], ctx)) || DEFAULT_INDEX;
-    const len = Number(evaluateOperand(args[2], ctx)) || DEFAULT_INDEX;
-    return { result: str.substr(start, len) };
+    const value = evaluateOperand(args[0], ctx);
+    // A nullish string yields the empty string, like MongoDB's legacy $substr.
+    if (value == null) return { result: '' };
+    const start = evaluateOperand(args[1], ctx);
+    const len = evaluateOperand(args[2], ctx);
+    if (typeOf(start) !== 'number' || !Number.isInteger(start))
+      throw new Error(`[expressions] $substr requires an integer start`);
+    if (typeOf(len) !== 'number' || !Number.isInteger(len))
+      throw new Error(`[expressions] $substr requires an integer length`);
+    const chars = Array.from(String(value));
+    // Negative start yields ""; negative length yields the rest of the string.
+    if (start < 0) {
+      return { result: '' };
+    }
+    return { result: len < 0 ? chars.slice(start).join('') : chars.slice(start, start + len).join('') };
   }
 
   if (op === '$substrCP') {
     const args = expr[op];
     if (typeOf(args) !== 'array' || args.length < MIN_SUBSTR_ARGS)
       throw new Error(`[expressions] $substrCP requires an array of at least ${MIN_SUBSTR_ARGS} arguments`);
-    const chars = Array.from(String(evaluateOperand(args[0], ctx)));
-    const start = Number(evaluateOperand(args[1], ctx)) || DEFAULT_INDEX;
-    const len = Number(evaluateOperand(args[2], ctx)) || DEFAULT_INDEX;
-    return { result: chars.slice(start, start + len).join('') };
+    const value = evaluateOperand(args[0], ctx);
+    // A nullish string yields the empty string, like MongoDB.
+    if (value == null) return { result: '' };
+    const start = evaluateOperand(args[1], ctx);
+    const len = evaluateOperand(args[2], ctx);
+    if (typeOf(start) !== 'number' || !Number.isInteger(start) || start < 0)
+      throw new Error(`[expressions] $substrCP requires a non-negative integer start`);
+    if (typeOf(len) !== 'number' || !Number.isInteger(len) || len < 0)
+      throw new Error(`[expressions] $substrCP requires a non-negative integer length`);
+    return { result: Array.from(String(value)).slice(start, start + len).join('') };
   }
 
   if (op === '$trim' || op === '$ltrim' || op === '$rtrim') {
