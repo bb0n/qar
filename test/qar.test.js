@@ -313,7 +313,7 @@ describe('Qar convenience methods', () => {
     expect(q.find({ tags: { $in: ['a', 'c'] } }).toArray()).toEqual([source[0], source[1], source[2], source[3]]);
     expect(q.find({ tags: { $all: ['a', 'b'] } }).toArray()).toEqual([source[0], source[3]]);
     expect(q.find({ tags: 'a' }).toArray()).toEqual([]);
-    expect(q.find({ tags: { $nin: ['a'] } }).toArray()).toEqual([source[2], source[4]]);
+    expect(q.find({ tags: { $nin: ['a'] } }).toArray()).toEqual([source[1], source[2], source[4]]);
   });
 
   test('multikey compound indexes retain source result order after membership scans', () => {
