@@ -49,12 +49,22 @@ describe('object helpers', () => {
     expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'b')).toBe(false);
   });
 
-  test('setByPath ignores unsafe last key without writing', () => {
-    const obj = { a: 1 };
+  test('setByPath aborts __proto__ last key, writes unsafe names as data keys otherwise', () => {
+    const obj = { a: 1, x: {} };
     setByPath(obj, 'x.__proto__', 1);
-    setByPath(obj, 'constructor', 1);
-    expect(obj).toEqual({ a: 1 });
+    setByPath(obj, '__proto__', 1);
+    expect(obj).toEqual({ a: 1, x: {} });
     expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted')).toBe(false);
+
+    // Non-strict mode treats constructor/prototype as legal own data keys;
+    // the own property only shadows the inherited one and cannot pollute.
+    setByPath(obj, 'constructor', 1);
+    setByPath(obj, 'prototype', 2);
+    expect(obj).toEqual({ a: 1, x: {}, constructor: 1, prototype: 2 });
+
+    const strictObj = { a: 1 };
+    setByPath(strictObj, 'constructor', 1, true);
+    expect(strictObj).toEqual({ a: 1 });
   });
 
   test('getByPath returns undefined for missing path', () => {
