@@ -4,9 +4,17 @@
 export type AggregationExpression = Record<string, any>;
 
 export type IndexDirection = 1 | -1;
+/** Ordered field paths for a single-field or compound index. Runtime validation requires at least one field. */
 export type IndexSpecification = Record<string, IndexDirection>;
-export type PartialFilterExpression = Record<string, any>;
-export type IndexOptions = { name?: string; unique?: boolean; sparse?: boolean; partialFilterExpression?: PartialFilterExpression };
+/** Non-empty flat field-predicate object; top-level logical operators are not supported. */
+export type PartialFilterExpression = Record<string, any> & { [operator: `${string}`]: never };
+/**
+ * Index options. A sparse index cannot be combined with partialFilterExpression.
+ * A partial filter must be a non-empty object containing field predicates only.
+ */
+export type IndexOptions =
+  | { name?: string; unique?: boolean; sparse?: boolean; partialFilterExpression?: never }
+  | { name?: string; unique?: boolean; sparse?: false; partialFilterExpression: PartialFilterExpression };
 export type IndexDescription = { v: 2; key: IndexSpecification; name: string; unique?: boolean; sparse?: boolean; partialFilterExpression?: PartialFilterExpression };
 export type DropIndexResult = { nIndexesWas: number; ok: 1 };
 
@@ -402,7 +410,10 @@ declare class Qar<T = any> {
    * @param options - Supported options: name, unique, sparse, and partialFilterExpression. Sparse and partial cannot be combined.
    * @returns The index name.
    */
-  createIndex(keys: IndexSpecification, options?: IndexOptions): string;
+  createIndex<K extends IndexSpecification>(
+    keys: keyof K extends never ? never : K,
+    options?: IndexOptions,
+  ): string;
 
   /** Returns MongoDB-shaped descriptions of the indexes owned by this Qar instance. */
   getIndexes(): IndexDescription[];
@@ -411,7 +422,8 @@ declare class Qar<T = any> {
    * Drops an index by name or ordered single/compound key specification.
    * @returns The number of indexes before the operation and an ok status.
    */
-  dropIndex(index: string | IndexSpecification): DropIndexResult;
+  dropIndex(index: string): DropIndexResult;
+  dropIndex<K extends IndexSpecification>(index: keyof K extends never ? never : K): DropIndexResult;
 
   /** Drops all indexes owned by this Qar instance. */
   dropIndexes(): DropIndexResult;

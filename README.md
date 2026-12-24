@@ -427,7 +427,7 @@ collection.find({ 'address.city': 'New York' }).toArray();
 
 ## Behavior Guarantees
 
-- **Deep copies:** `find().toArray()`, `findOne`, `aggregate`, `distinct` and `toArray` return fresh data. Mutating a result never changes the collection, with or without an index hint.
+- **Deep copies:** `find().toArray()`, `findOne`, `aggregate`, `distinct` and `toArray` return fresh data. Mutating a returned result never changes the caller-owned source array.
 - **Strict validation:** unknown query, field and expression operators, unknown pipeline stages and invalid `$unwind`/`$lookup` specs throw an error, so typos fail fast instead of returning empty results. Invalid operand shapes (for example a non-array `$in` value) evaluate to no match.
 - **Object equality:** embedded object conditions ignore key order and compare `undefined` values precisely.
 - **Grouping and join keys:** `$group` `_id` values and `$lookup` field values are matched by type and structure, not by string coercion. `1` and `"1"` stay separate, embedded objects ignore key order and arrays compare element by element. Only plain data is supported as a key: `RegExp`, `Map`, `Set`, `BigInt`, functions and symbols throw an error.
@@ -501,49 +501,45 @@ posts.find(
 
 ## Index Management (Large Datasets)
 
-Qar supports MongoDB-style index management through `createIndex()`, `getIndexes()`, `dropIndex()`, and `dropIndexes()`. Indexes are owned by a `Qar` instance and are used automatically for supported equality and scalar range queries.
+Qar maintains indexes per `Qar` instance. Create them explicitly; the query planner selects a usable index automatically. Indexes accelerate candidate selection, while Qar's normal matcher still evaluates the complete query.
 
 ```javascript
-const items = [
-  { id: 1, category: 'electronics', price: 299 },
-  { id: 2, category: 'books', price: 19 },
-  { id: 3, category: 'electronics', price: 499 },
-];
+const users = new Qar([
+  { id: 1, tenantId: 'tenant-a', email: 'alice@example.com', active: true, age: 30, tags: ['admin', 'editor'] },
+  { id: 2, tenantId: 'tenant-a', email: 'bob@example.com', active: true, age: 22, tags: ['editor'] },
+  { id: 3, tenantId: 'tenant-b', email: 'carol@example.com', active: false, age: 41, tags: ['viewer'] },
+]);
 
-const products = new Qar(items);
+// Single-field and compound indexes
+users.createIndex({ email: 1 });
+users.createIndex({ tenantId: 1, active: 1, age: -1 });
 
-// Create single-field indexes
-products.createIndex({ category: 1 });
-products.createIndex({ price: -1 }, { name: 'price_lookup' });
+// Optional index properties
+users.createIndex({ email: 1 }, { name: 'unique_email', unique: true });
+users.createIndex({ active: 1 }, { sparse: true });
+users.createIndex({ tenantId: 1, active: 1 }, {
+  partialFilterExpression: { active: true },
+});
 
-// Inspect index definitions
-products.getIndexes();
-// => [
-//   { v: 2, key: { category: 1 }, name: 'category_1' },
-//   { v: 2, key: { price: -1 }, name: 'price_lookup' }
-// ]
-
-// Indexes are selected automatically for direct equality and $eq queries
-const electronics = products.find({ category: 'electronics' }).toArray();
-const books = products.find({ category: { $eq: 'books' } }).toArray();
-
-// Index management
-products.dropIndex('category_1');
-products.dropIndex({ price: -1 });
-products.dropIndexes(); // remove all indexes
+// List and remove indexes
+users.getIndexes();
+users.dropIndex('email_1');
+users.dropIndex({ tenantId: 1, active: 1, age: -1 });
+users.dropIndexes();
 ```
 
-**Supported behavior:**
+**Supported index types and options**
 
-- Single-field indexes with ascending (`1`) or descending (`-1`) key direction.
-- Dotted field paths, custom index names, and MongoDB-style default names.
-- Automatic index selection for direct equality, `$eq`, `$gt`, `$gte`, `$lt`, and `$lte` predicates in `find()`, `findOne()`, `count()`, `exists()`, `distinct()`, and a first-stage aggregation `$match`.
-- Range scans support number, string, and boolean bounds. Combined lower and upper bounds are supported. Date objects are not accepted in Qar's source data by the constructor's current data validation.
-- Index candidates are always checked by Qar's normal query matcher.
+- **Single-field and compound indexes.** Key order is significant. The planner uses a compound index from its leftmost field onward: equality predicates may extend the prefix, and a range predicate may be used on the next field. A query on `active` alone cannot use an index beginning with `tenantId`.
+- **Unique indexes.** `unique: true` validates complete index-key tuples when the index is created. For a non-sparse unique index, a missing field and explicit `null` share a key; an explicit `undefined` remains distinct. A sparse unique index checks only documents included in the sparse index. A partial unique index checks only documents matching its filter.
+- **Sparse indexes.** A document is omitted only when every indexed field path is missing. For a compound sparse index, the document is included when at least one indexed path exists; missing components are represented as `null` in the compound key. Explicit `undefined` and `null` are present values and remain indexed.
+- **Partial indexes.** `partialFilterExpression` is a non-empty, flat set of field predicates. Top-level logical filter expressions are not supported, and `sparse` cannot be combined with a partial filter. The planner uses a partial index only when the query contains conditions that exactly prove the indexed filter; stronger-but-different predicates and logical query forms use a scan fallback.
+- **Multikey indexes.** Array-valued fields are indexed by their distinct elements and by the whole array value. The planner can use `$in` candidate unions and `$all` candidate intersections. The final Qar matcher still applies its own array semantics, so a scalar equality condition does not match an array element. A compound multikey index rejects a document that has array values in more than one indexed field.
+- **Range and membership scans.** Equality, `$eq`, `$in`, `$all`, `$gt`, `$gte`, `$lt` and `$lte` can use suitable indexes. Range scans support number, string and boolean bounds. Date values are supported internally by the index manager, but the public constructor currently rejects `Date` objects in source data. `$nin` and range predicates on an index containing array values use a scan fallback.
 
-**Index maintenance is the caller's responsibility.** Qar retains the original array reference and does not observe external mutations. If documents are inserted, removed, reordered, or an indexed value changes, drop and recreate the affected index before relying on indexed queries. An out-of-date index can omit valid results. Queries without a suitable index continue to use a full collection scan.
+Automatic index selection applies to `find()`, `findOne()`, `count()`, `exists()`, `distinct()`, and a first-stage aggregation `$match`. Compound key order and dotted field paths are preserved. Index direction is retained in metadata but indexes do not currently accelerate sorting. Index intersection and query-plan diagnostics are not implemented.
 
-Compound, unique, sparse, partial, and multikey indexes are not currently supported. Index direction is retained in index metadata; it does not currently accelerate sorting.
+**Index maintenance is the caller's responsibility.** Qar retains the original source-array reference and does not observe external mutations. Rebuild or drop affected indexes after inserting, removing or reordering documents, or changing an indexed field. An out-of-date index can omit valid results. Queries without a suitable index continue to use a full collection scan.
 
 ## Aggregation Pipeline
 

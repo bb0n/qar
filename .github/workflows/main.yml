@@ -28,6 +28,8 @@ jobs:
           yarn install --ignore-engines
       - name: Build
         run: yarn build
+      - name: TypeScript API check
+        run: yarn typecheck
       - name: Test
         run: yarn test
       - name: Coverage
