@@ -7,7 +7,7 @@ export type IndexDirection = 1 | -1;
 /** Ordered field paths for a single-field or compound index. Runtime validation requires at least one field. */
 export type IndexSpecification = Record<string, IndexDirection>;
 /** Non-empty flat field-predicate object; top-level logical operators are not supported. */
-export type PartialFilterExpression = Record<string, any> & { [operator: `${string}`]: never };
+export type PartialFilterExpression = Record<string, any> & { [operator: `$${string}`]: never };
 /**
  * Index options. A sparse index cannot be combined with partialFilterExpression.
  * A partial filter must be a non-empty object containing field predicates only.

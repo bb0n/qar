@@ -45,4 +45,5 @@ users.createIndex({ active: 1 }, { partialFilterExpression: { $or: [{ active: tr
 // @ts-expect-error Partial filters must contain at least one field predicate.
 users.createIndex({ active: 1 }, { partialFilterExpression: {} });
 
+// @ts-expect-error Key-pattern drop requires at least one field.
 users.dropIndex({});
