@@ -113,6 +113,9 @@ const deepEqual = (a, b) => {
   const typeB = typeOf(b);
   if (typeA !== typeB) return false;
 
+  // BSON treats NaN as equal to itself.
+  if (typeA === 'number' && Number.isNaN(a) && Number.isNaN(b)) return true;
+
   if (typeA === 'array') {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {

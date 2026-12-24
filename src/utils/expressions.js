@@ -83,8 +83,10 @@ const handleComparison = (op, expr, ctx) => {
   const operands = expr[op];
   if (typeOf(operands) !== 'array' || operands.length < MIN_OPERAND_COUNT) return { handled: true, result: false };
 
-  const leftValue = evaluateOperand(operands[0], ctx);
-  const rightValue = evaluateOperand(operands[1], ctx);
+  // A missing field resolves to undefined; MongoDB compares it as null.
+  const resolve = (value) => (value === undefined ? null : value);
+  const leftValue = resolve(evaluateOperand(operands[0], ctx));
+  const rightValue = resolve(evaluateOperand(operands[1], ctx));
 
   switch (op) {
     case '$lt':
@@ -161,13 +163,14 @@ const handleArrayOperators = (op, expr, ctx) => {
     if (typeOf(input) !== 'array') return [];
     const as = spec.as || 'this';
     const cond = spec.cond;
+    const limit = spec.limit !== undefined ? Number(evaluateOperand(spec.limit, ctx)) : Infinity;
     return {
       handled: true,
       result: input.filter((el, i) => {
         const localCtx = Object.assign({}, el);
         localCtx.__vars = Object.assign({}, ctx && ctx.__vars ? ctx.__vars : {}, { [as]: el, index: i });
         return Boolean(evaluateExpression(cond, localCtx));
-      }),
+      }).slice(0, Number.isFinite(limit) ? limit : undefined),
     };
   }
 
@@ -257,10 +260,12 @@ const handleConditional = (op, expr, ctx) => {
 
   if (op === '$ifNull') {
     const args = expr[op];
-    if (typeOf(args) !== 'array' || args.length < MIN_OPERAND_COUNT)
-      return { handled: true, result: evaluateOperand(args, ctx) };
-    const a = evaluateOperand(args[0], ctx);
-    return { handled: true, result: a == null ? evaluateOperand(args[1], ctx) : a };
+    if (typeOf(args) !== 'array') return { handled: true, result: evaluateOperand(args, ctx) };
+    for (const arg of args) {
+      const value = evaluateOperand(arg, ctx);
+      if (value != null) return { handled: true, result: value };
+    }
+    return { handled: true, result: null };
   }
 
   if (op === '$switch') {
@@ -322,17 +327,19 @@ const handleStringHelpers = (op, expr, ctx) => {
   if (op === '$concat') {
     const parts = expr[op];
     if (typeOf(parts) !== 'array') return { handled: true, result: '' };
-    return { handled: true, result: parts.map((p) => evaluateOperand(p, ctx)).join('') };
+    const values = parts.map((p) => evaluateOperand(p, ctx));
+    if (values.some((v) => v == null)) return { handled: true, result: null };
+    return { handled: true, result: values.join('') };
   }
 
   if (op === '$toLower') {
     const v = evaluateOperand(expr[op], ctx);
-    return { handled: true, result: v == null ? v : String(v).toLowerCase() };
+    return { handled: true, result: v == null ? '' : String(v).toLowerCase() };
   }
 
   if (op === '$toUpper') {
     const v = evaluateOperand(expr[op], ctx);
-    return { handled: true, result: v == null ? v : String(v).toUpperCase() };
+    return { handled: true, result: v == null ? '' : String(v).toUpperCase() };
   }
 
   if (op === '$substr') {
@@ -342,6 +349,15 @@ const handleStringHelpers = (op, expr, ctx) => {
     const start = Number(evaluateOperand(args[1], ctx)) || DEFAULT_INDEX;
     const len = Number(evaluateOperand(args[2], ctx)) || DEFAULT_INDEX;
     return { handled: true, result: str.substr(start, len) };
+  }
+
+  if (op === '$substrCP') {
+    const args = expr[op];
+    if (typeOf(args) !== 'array' || args.length < MIN_SUBSTR_ARGS) return { handled: true, result: '' };
+    const chars = Array.from(String(evaluateOperand(args[0], ctx)));
+    const start = Number(evaluateOperand(args[1], ctx)) || DEFAULT_INDEX;
+    const len = Number(evaluateOperand(args[2], ctx)) || DEFAULT_INDEX;
+    return { handled: true, result: chars.slice(start, start + len).join('') };
   }
 
   return undefined;
@@ -356,6 +372,10 @@ const evaluateExpression = (expr, ctx) => {
   if (keys.length === 0) return false;
 
   const op = keys[0];
+
+  if (op.startsWith('$') && keys.length > 1) {
+    throw new Error(`[expressions] invalid expression: ${op} must be the only key`);
+  }
 
   const handlers = [
     handleLogical,

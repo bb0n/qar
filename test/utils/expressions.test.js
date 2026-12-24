@@ -82,9 +82,9 @@ describe('expressions extensions', () => {
 
   test('$toLower and $toUpper behaviors', () => {
     expect(evaluateExpression({ $toLower: 'ABC' })).toBe('abc');
-    expect(evaluateExpression({ $toLower: null })).toBeNull();
+    expect(evaluateExpression({ $toLower: null })).toBe('');
     expect(evaluateExpression({ $toUpper: 'abc' })).toBe('ABC');
-    expect(evaluateExpression({ $toUpper: null })).toBeNull();
+    expect(evaluateExpression({ $toUpper: null })).toBe('');
   });
 
   test('concat, substr, reduce and switch', () => {
@@ -287,6 +287,48 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $toDouble: { value: 12 } })).toThrow(
       '[expressions] cannot convert value to double',
     );
+  });
+
+  test('missing field compares as null', () => {
+    expect(evaluateExpression({ $eq: ['$missing', null] }, {})).toBe(true);
+    expect(evaluateExpression({ $ne: ['$missing', null] }, {})).toBe(false);
+    expect(evaluateExpression({ $eq: ['$present', null] }, { present: null })).toBe(true);
+    expect(evaluateExpression({ $eq: ['$present', null] }, { present: 1 })).toBe(false);
+  });
+
+  test('$eq treats NaN as equal to itself', () => {
+    expect(evaluateExpression({ $eq: [NaN, NaN] })).toBe(true);
+    expect(evaluateExpression({ $ne: [NaN, NaN] })).toBe(false);
+    expect(evaluateExpression({ $eq: [NaN, 1] })).toBe(false);
+  });
+
+  test('$concat returns null when any part is null or missing', () => {
+    expect(evaluateExpression({ $concat: ['a', null, 'c'] })).toBeNull();
+    expect(evaluateExpression({ $concat: ['$missing', 'c'] }, {})).toBeNull();
+    expect(evaluateExpression({ $concat: ['a', 'b'] })).toBe('ab');
+  });
+
+  test('$ifNull returns the first non-null of any number of operands', () => {
+    expect(evaluateExpression({ $ifNull: [null, null, 'third', 'fourth'] })).toBe('third');
+    expect(evaluateExpression({ $ifNull: [null, null] })).toBeNull();
+    expect(evaluateExpression({ $ifNull: ['first', 'second'] })).toBe('first');
+  });
+
+  test('multi-key expression objects throw', () => {
+    expect(() => evaluateExpression({ $eq: [1, 1], $add: [1, 2] })).toThrow(/must be the only key/);
+  });
+
+  test('$substrCP slices by code points', () => {
+    expect(evaluateExpression({ $substrCP: ['hello', 1, 3] })).toBe('ell');
+    expect(evaluateExpression({ $substrCP: ['🙂🙂🙂', 0, 2] })).toBe('🙂🙂');
+    expect(evaluateExpression({ $substrCP: ['hello', 'x', 'y'] })).toBe('');
+    expect(evaluateExpression({ $substrCP: 'hello' })).toBe('');
+  });
+
+  test('$filter honors the limit option', () => {
+    const spec = { $filter: { input: [1, 2, 3, 4, 5], cond: { $gt: ['$$this', 1] }, limit: 2 } };
+    expect(evaluateExpression(spec)).toEqual([2, 3]);
+    expect(evaluateExpression({ $filter: { input: [1, 2, 3], cond: { $gt: ['$$this', 1] } } })).toEqual([2, 3]);
   });
 
 });

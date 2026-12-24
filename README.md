@@ -372,7 +372,7 @@ products.find({
 
 #### String
 
-`$concat`, `$toLower`, `$toUpper`, `$substr`, `$strLenCP`, `$indexOfCP`, `$split`
+`$concat`, `$toLower`, `$toUpper`, `$substr`, `$substrCP`, `$strLenCP`, `$indexOfCP`, `$split`
 
 ```javascript
 // Concatenate fields
@@ -437,6 +437,7 @@ collection.find({ 'address.city': 'New York' }).toArray();
 - **Deep copies:** `find().toArray()`, `findOne`, `aggregate`, `distinct` and `toArray` return fresh data. Mutating a returned result never changes the caller-owned source array.
 - **Strict validation:** unknown query, field and expression operators, unknown pipeline stages and invalid `$unwind`/`$lookup` specs throw an error, so typos fail fast instead of returning empty results. Invalid operand shapes (for example a non-array `$in` value) evaluate to no match.
 - **Object equality:** embedded object conditions ignore key order and compare `undefined` values precisely.
+- **Expression equality:** `$eq`/`$ne` compare a missing field as `null` and treat `NaN` as equal to itself.
 - **Grouping and join keys:** `$group` `_id` values and `$lookup` field values are matched by type and structure, not by string coercion. `1` and `"1"` stay separate, embedded objects ignore key order and arrays compare element by element. Only plain data is supported as a key: `RegExp`, `Map`, `Set`, `BigInt`, functions and symbols throw an error.
 - **Numeric accumulators:** `$sum` and `$avg` count only actual numbers. `null`, strings (including numeric strings), booleans and `NaN` are ignored; `$avg` returns `null` when a group has no numeric values.
 
@@ -837,9 +838,11 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 30+  | ✅         | ❌      | ❌       |
-| Zero dependencies     | ✅      | ❌         | ✅      | ❌       |
-| Bundle size (gzipped) | ✅ ~5KB | ❌ ~15KB   | ✅ ~2KB | ❌ ~24KB |
+| Expression operators  | ✅ 39   | ✅         | ❌      | ❌       |
+| Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
+| Bundle size (gzipped) | ✅ ~9KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
+
+Bundle sizes are measured the same way for every library: a full, minified ESM bundle built with esbuild and gzipped at level 9. For mingo this includes its complete default operator context; tree-shaking a custom context can reduce it.
 
 **Qar is perfect when you:**
 
