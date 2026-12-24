@@ -24,7 +24,7 @@ MongoDB-style queries for plain JavaScript arrays. Simple, lightweight, and perf
 
 **API Reference**
 
-[API&nbsp;Reference](#api-reference) ▪ [Query&nbsp;Operators](#query-operators) ▪ [Nested&nbsp;Properties](#nested-properties) ▪ [Field&nbsp;Projection](#field-projection)
+[API&nbsp;Reference](#api-reference) ▪ [Query&nbsp;Operators](#query-operators) ▪ [Nested&nbsp;Properties](#nested-properties) ▪ [Field&nbsp;Projection](#field-projection) ▪ [Behavior&nbsp;Guarantees](#behavior-guarantees) ▪ [Error&nbsp;Handling](#error-handling)
 
 **Aggregation & Indexes**
 
@@ -83,6 +83,9 @@ products.distinct('category'); // => ['electronics', 'clothing', 'books']
 
 Qar fits any workflow that already holds data in memory as an array of plain JavaScript objects. The main categories:
 
+<details>
+<summary><strong>Where Qar fits — 9 category groups</strong></summary>
+
 - **Business and enterprise:** CRM records, ERP orders, HR skills, project tasks, procurement offers, financial summaries.
 - **Developer infrastructure:** configuration engines, feature flags, permission checks, test data, mock APIs, event processing.
 - **Data processing and integration:** access-log analysis, API payload normalization, data validation, duplicate detection.
@@ -92,6 +95,8 @@ Qar fits any workflow that already holds data in memory as an array of plain Jav
 - **IoT and sensor data:** readings, device state, threshold monitoring, device groups, telemetry statistics.
 - **Knowledge graphs and structured relationships:** object relationships, connection counts, hierarchies, category trees, `$lookup` joins.
 - **Specialized domains:** GIS attributes, game inventory, marketing segments, monitoring, ETL, workflow queues.
+
+</details>
 
 See [USE-CASES.md](./USE-CASES.md) for 49 runnable, copy-paste examples with input data, the Qar call and expected output comments, plus a short guide on when Qar fits and when a database is the better tool.
 
@@ -410,8 +415,8 @@ products.find({ $expr: { $gt: [{ $size: '$tags' }, 5] } });
 `$year`, `$month`, `$dayOfMonth`, `$hour`, `$minute`, `$second`
 
 ```javascript
-// Posts from 2024
-posts.find({ $expr: { $eq: [{ $year: '$publishDate' }, 2024] } });
+// Posts from 2024 — dates are stored as ISO strings, so $toDate converts first
+posts.find({ $expr: { $eq: [{ $year: { $toDate: '$publishDate' } }, 2024] } });
 ```
 
 #### Conditional
@@ -430,6 +435,98 @@ products.find({
 #### Type Conversion
 
 `$toString`, `$toInt`, `$toDouble`, `$toDate`, `$toBool`, `$toLong`, `$type`
+
+Conversion follows MongoDB's `$convert` semantics: `null` and missing input return `null`, unsupported input throws.
+
+```javascript
+// Convert and compare
+users.find({
+  $expr: { $eq: [{ $toInt: '$age' }, 30] },
+});
+
+// $toDate accepts ISO-formatted strings only
+users.find({
+  $expr: { $gt: [{ $toDate: '$createdAt' }, { $toDate: '2026-01-01' }] },
+});
+
+// $type reports the value's type
+users.find({ $expr: { $eq: [{ $type: '$expiredAt' }, 'date'] } });
+```
+
+#### Variables
+
+Inside `$expr` you can use MongoDB's system variables and define your own with `$let`. Dotted access works on all of them (`$$item.price`, `$$ROOT.user.name`).
+
+| Variable | Value |
+| --- | --- |
+| `$$ROOT` | The full document being processed |
+| `$$CURRENT` | Same as `$$ROOT` (the document being processed) |
+| `$$NOW` | The current time as a `Date` |
+| `$$CLUSTER_TIME` | The current time as a `Date` |
+| `$$REMOVE` | `undefined` — useful to conditionally omit a field in `$project` |
+
+```javascript
+// $let computes a value once and reuses it inside "in"
+products.find({
+  $expr: {
+    $lt: [{ $let: { vars: { price: '$price' }, in: { $multiply: ['$$price', 0.9] } } }, 100] },
+});
+```
+
+```javascript
+// $$NOW: orders placed in the last 24 hours.
+// Dates are stored as ISO strings, so $toDate converts them for comparison.
+orders.find({
+  $expr: { $gt: [{ $toDate: '$createdAt' }, { $subtract: ['$$NOW', 86400000] }] },
+});
+
+// $$ROOT reaches other fields of the same document, including nested ones
+users.find({
+  $expr: { $eq: ['$$ROOT.address.city', 'New York'] },
+});
+```
+
+In aggregation `$project`, `$$REMOVE` omits a field conditionally:
+
+```javascript
+products.aggregate([
+  {
+    $project: {
+      name: 1,
+      stockNote: { $cond: [{ $gt: ['$stock', 0] }, 'in stock', '$$REMOVE'] },
+    },
+  },
+]);
+// => { name: 'Wireless Mouse' } when stock is 0 — no stockNote key at all
+```
+
+#### How `$expr` evaluates
+
+- **Missing fields resolve to `null`** — `'$missingField'` evaluates as `null` and comparison operators handle it consistently with MongoDB (`$eq`/`$ne` compare missing as `null`).
+- **`null` propagates through arithmetic** — any `null`/missing operand in `$add`, `$subtract`, `$multiply`, `$divide` or `$mod` makes the result `null`, and non-numeric operands throw, matching MongoDB.
+- **Strict conversions** — `$toDate` accepts only ISO-formatted (`YYYY-MM-DD…`) strings, `$toInt` enforces the 32-bit range, `$toLong` the safe-integer range; invalid input throws instead of silently coercing.
+- **Scoping inside `$filter`/`$map`/`$reduce`** — a bare `$field` refers to the **outer document**; the current element is available as `$$this` (or the custom `as` name), the accumulator as `$$value`, and `$$ROOT` works everywhere:
+
+```javascript
+// Filter high-value items: bare $premium reads the outer document,
+// $$this reads the current element of the array
+users.find({
+  $expr: {
+    $gt: [
+      {
+        $size: {
+          $filter: {
+            input: '$orders',
+            as: 'order',
+            cond: { $gt: ['$$order.total', 100] },
+          },
+        },
+      },
+      2,
+    ],
+  },
+});
+```
 
 ### Nested Properties
 
@@ -456,6 +553,28 @@ collection.find({ 'address.city': 'New York' }).toArray();
 - **Expression date arithmetic:** `$add`/`$subtract` support `date ± number` → date and `date − date` → milliseconds, like MongoDB.
 - **Grouping and join keys:** `$group` `_id` values and `$lookup` field values are matched by type and structure, not by string coercion. `1` and `"1"` stay separate, embedded objects ignore key order and arrays compare element by element. Only plain data is supported as a key: `RegExp`, `Map`, `Set`, `BigInt`, functions and symbols throw an error.
 - **Numeric accumulators:** `$sum` and `$avg` count only actual numbers. `null`, strings (including numeric strings), booleans and `NaN` are ignored; `$avg` returns `null` when a group has no numeric values.
+
+## Error Handling
+
+Qar fails fast: shapes that MongoDB rejects throw an error instead of silently returning empty or wrong results.
+
+| Situation | What happens |
+| --- | --- |
+| Unknown query / projection / expression operator | Throws (typo safety) |
+| Unknown aggregation pipeline stage | Throws |
+| Invalid `$unwind` or `$lookup` spec | Throws |
+| Invalid `$expr` operand shape (e.g. non-array `$eq` value) | Throws, like MongoDB |
+| Non-numeric operand in `$add` / `$subtract` / `$multiply` / `$divide` / `$mod` | Throws, like MongoDB |
+| `$divide` or `$mod` by zero | Throws |
+| Unsupported input in `$toDate` / `$toInt` / `$toString` / … | Throws, like MongoDB's `$convert` |
+| Invalid query operator operand (e.g. non-array `$in` value) | Evaluates to no match |
+| `null` / missing input in `$to*` conversions | Returns `null`, like `$convert` |
+
+```javascript
+// This throws — '$multipy' is not a known operator (typo safety)
+products.find({ $expr: { $multipy: ['$price', 2] } });
+// Error: [expressions] unknown operator: $multipy
+```
 
 ## Field Projection
 
@@ -914,7 +1033,7 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 54   | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 55   | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
 | Bundle size (gzipped) | ✅ ~10KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 
@@ -989,14 +1108,38 @@ const totalPages = Math.ceil(total / pageSize);
 
 ### Multiple Collections
 
+Each `Qar` instance wraps one array, but you can query them together with `$lookup` in an aggregation pipeline:
+
 ```javascript
 const products = new Qar(productsData);
 const orders = new Qar(ordersData);
 const users = new Qar(usersData);
 
-// Query each independently
+// Join orders with users and enrich with product info
+const result = orders.aggregate([
+    {
+      $lookup: {
+        from: users,
+        localField: 'userId',
+        foreignField: '_id',
+        as: 'user',
+      },
+    },
+    { $unwind: '$user' },
+    {
+      $project: {
+        orderId: 1,
+        total: 1,
+        customerName: '$user.name',
+        customerEmail: '$user.email',
+      },
+    },
+    { $sort: { total: -1 } },
+    { $limit: 10 },
+  ]);
+
+// Or query each collection independently
 const electronics = products.find({ category: 'electronics' }).toArray();
-const recentOrders = orders.find({ date: { $gte: '2026-01-01' } }).toArray();
 const admins = users.find({ role: 'admin' }).toArray();
 ```
 
