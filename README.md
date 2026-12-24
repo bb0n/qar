@@ -418,6 +418,20 @@ users.find({
 products.find({ $expr: { $gt: [{ $size: '$tags' }, 5] } });
 ```
 
+#### Set
+
+`$setUnion`, `$setIntersection`, `$setDifference`, `$setEquals`, `$setIsSubset`, `$anyElementTrue`, `$allElementsTrue`
+
+Set operators treat arrays as sets: order and duplicate entries are ignored, and the output contains no duplicates. Elements are compared for deep equality.
+
+```javascript
+// Posts whose tags include every required tag
+posts.find({ $expr: { $setIsSubset: [['tech', 'hot'], '$tags'] } });
+
+// Common tags of two lists, deduplicated
+posts.aggregate([{ $project: { shared: { $setIntersection: ['$tags', '$featuredTags'] } } }]);
+```
+
 #### Date
 
 `$year`, `$month`, `$dayOfMonth`, `$hour`, `$minute`, `$second`
@@ -1045,7 +1059,7 @@ const categories = posts.aggregate([
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
 | Expression operators  | ✅ 64   | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
-| Bundle size (gzipped) | ✅ ~11KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
+| Bundle size (gzipped) | ✅ ~12KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 
 Bundle sizes are measured the same way for every library: a full, minified ESM bundle built with esbuild and gzipped at level 9. For mingo this includes its complete default operator context; tree-shaking a custom context can reduce it.
 

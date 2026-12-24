@@ -441,6 +441,88 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $trunc: [1.5, 'x'] })).toThrow(/\$trunc's second argument must resolve to an integer between -20 and 100/);
   });
 
+  test('$setUnion returns unique elements from all input arrays', () => {
+    expect(evaluateExpression({ $setUnion: [['a', 'c'], ['a', 'b']] })).toEqual(['a', 'c', 'b']);
+    expect(evaluateExpression({ $setUnion: [['a', 'b', 'a'], ['b', 'a']] })).toEqual(['a', 'b']);
+    expect(evaluateExpression({ $setUnion: [['a', 'b'], [['a', 'b']]] })).toEqual(['a', 'b', ['a', 'b']]);
+    expect(evaluateExpression({ $setUnion: [[], ['a', 'b']] })).toEqual(['a', 'b']);
+    expect(evaluateExpression({ $setUnion: [[1], [2], [3, 1]] })).toEqual([1, 2, 3]);
+    expect(evaluateExpression({ $setUnion: [['a'], null] })).toBeNull();
+    expect(evaluateExpression({ $setUnion: ['$missing', [1]] })).toBeNull();
+    expect(() => evaluateExpression({ $setUnion: [[1], 2] })).toThrow(/all operands of \$setUnion must be arrays. One argument is of type: number/);
+    expect(() => evaluateExpression({ $setUnion: [[1]] })).toThrow(/\$setUnion requires at least 2 operands/);
+    expect(() => evaluateExpression({ $setUnion: '$tags' })).toThrow(/\$setUnion requires an array of operands/);
+  });
+
+  test('$setIntersection returns elements present in every input array', () => {
+    expect(evaluateExpression({ $setIntersection: [['a', 'c'], ['a', 'b', 'c']] })).toEqual(['a', 'c']);
+    expect(evaluateExpression({ $setIntersection: [['a', 'a'], ['a', 'b']] })).toEqual(['a']);
+    expect(evaluateExpression({ $setIntersection: [['a', 'b'], [['a', 'b']]] })).toEqual([]);
+    expect(evaluateExpression({ $setIntersection: [[], ['a', 'b']] })).toEqual([]);
+    expect(evaluateExpression({ $setIntersection: [] })).toEqual([]);
+    expect(evaluateExpression({ $setIntersection: [['a', 'a']] })).toEqual(['a']);
+    expect(evaluateExpression({ $setIntersection: [['a'], null] })).toBeNull();
+    expect(evaluateExpression({ $setIntersection: [null] })).toBeNull();
+    expect(() => evaluateExpression({ $setIntersection: [1, 2] })).toThrow(/all operands of \$setIntersection must be arrays. One argument is of type: number/);
+  });
+
+  test('$setDifference returns elements of the first array not in the second', () => {
+    expect(evaluateExpression({ $setDifference: [['a', 'b', 'a'], ['b']] })).toEqual(['a']);
+    expect(evaluateExpression({ $setDifference: [['a', 'b'], ['a', 'b', 'c']] })).toEqual([]);
+    expect(evaluateExpression({ $setDifference: [[null], []] })).toEqual([null]);
+    expect(evaluateExpression({ $setDifference: [null, null] })).toBeNull();
+    expect(() => evaluateExpression({ $setDifference: [[1]] })).toThrow(/\$setDifference requires exactly 2 operands/);
+    expect(() => evaluateExpression({ $setDifference: [[1], [2], [3]] })).toThrow(/\$setDifference requires exactly 2 operands/);
+    expect(() => evaluateExpression({ $setDifference: [[1], 2] })).toThrow(/all operands of \$setDifference must be arrays/);
+  });
+
+  test('$setEquals compares distinct elements, ignoring order and duplicates', () => {
+    expect(evaluateExpression({ $setEquals: [['a', 'b', 'a'], ['b', 'a']] })).toBe(true);
+    expect(evaluateExpression({ $setEquals: [['a', 'b', 'a'], ['b']] })).toBe(false);
+    expect(evaluateExpression({ $setEquals: [[1, 2], [2, 1], [2]] })).toBe(false);
+    expect(evaluateExpression({ $setEquals: [[1, 2], [2, 2, 1], [1, 1, 2]] })).toBe(true);
+    expect(evaluateExpression({ $setEquals: [[], []] })).toBe(true);
+    expect(evaluateExpression({ $setEquals: ['$missing', [1]] })).toBeNull();
+    expect(() => evaluateExpression({ $setEquals: [[1]] })).toThrow(/\$setEquals requires at least 2 operands/);
+    expect(() => evaluateExpression({ $setEquals: [1, 2] })).toThrow(/all operands of \$setEquals must be arrays/);
+  });
+
+  test('$setIsSubset checks membership without null propagation', () => {
+    expect(evaluateExpression({ $setIsSubset: [['a', 'c'], ['a', 'b', 'c']] })).toBe(true);
+    expect(evaluateExpression({ $setIsSubset: [['a', 'c'], ['a', 'b']] })).toBe(false);
+    expect(evaluateExpression({ $setIsSubset: [['a', 'b', 'a'], ['b', 'a']] })).toBe(true);
+    expect(evaluateExpression({ $setIsSubset: [['a', 'b'], [['a', 'b']]] })).toBe(false);
+    expect(evaluateExpression({ $setIsSubset: [[], ['a', 'b']] })).toBe(true);
+    expect(() => evaluateExpression({ $setIsSubset: [null, []] })).toThrow(/both operands of \$setIsSubset must be arrays. First argument is of type: null/);
+    expect(() => evaluateExpression({ $setIsSubset: [[], null] })).toThrow(/both operands of \$setIsSubset must be arrays. Second argument is of type: null/);
+    expect(() => evaluateExpression({ $setIsSubset: ['$missing', []] })).toThrow(/First argument is of type: null/);
+    expect(() => evaluateExpression({ $setIsSubset: [[], '$missing'] })).toThrow(/Second argument is of type: null/);
+    expect(() => evaluateExpression({ $setIsSubset: [1, 2] })).toThrow(/First argument is of type: number/);
+    expect(evaluateExpression({ $setIsSubset: [[1], [2]] })).toBe(false);
+    expect(() => evaluateExpression({ $setIsSubset: [[1]] })).toThrow(/\$setIsSubset requires exactly 2 operands/);
+  });
+
+  test('$anyElementTrue and $allElementsTrue use MongoDB truthiness', () => {
+    expect(evaluateExpression({ $anyElementTrue: [[true, false]] })).toBe(true);
+    expect(evaluateExpression({ $anyElementTrue: [[[false]]] })).toBe(true);
+    expect(evaluateExpression({ $anyElementTrue: [[null, false, 0]] })).toBe(false);
+    expect(evaluateExpression({ $anyElementTrue: [[]] })).toBe(false);
+    expect(evaluateExpression({ $anyElementTrue: '$tags' }, { tags: [0] })).toBe(false);
+    expect(evaluateExpression({ $allElementsTrue: [[true, 1, 'someString']] })).toBe(true);
+    expect(evaluateExpression({ $allElementsTrue: [[[false]]] })).toBe(true);
+    expect(evaluateExpression({ $allElementsTrue: [[null, false, 0]] })).toBe(false);
+    expect(evaluateExpression({ $allElementsTrue: [[]] })).toBe(true);
+    expect(evaluateExpression({ $allElementsTrue: [[0]] })).toBe(false);
+    expect(evaluateExpression({ $allElementsTrue: [[undefined]] })).toBe(false);
+    expect(evaluateExpression({ $allElementsTrue: '$tags' }, { tags: [1, true] })).toBe(true);
+    expect(() => evaluateExpression({ $anyElementTrue: [null] })).toThrow(/\$anyElementTrue's argument must be an array, but is null/);
+    expect(() => evaluateExpression({ $anyElementTrue: ['$missing'] })).toThrow(/\$anyElementTrue's argument must be an array, but is null/);
+    expect(() => evaluateExpression({ $anyElementTrue: ['x'] })).toThrow(/\$anyElementTrue's argument must be an array, but is string/);
+    expect(() => evaluateExpression({ $anyElementTrue: [[1], 2] })).toThrow(/\$anyElementTrue requires exactly 1 operand/);
+    expect(() => evaluateExpression({ $allElementsTrue: [null] })).toThrow(/\$allElementsTrue's argument must be an array, but is null/);
+    expect(() => evaluateExpression({ $allElementsTrue: [[1], 2] })).toThrow(/\$allElementsTrue requires exactly 1 operand/);
+  });
+
   test('$add and $subtract date arithmetic', () => {
     const d = new Date('2020-01-01T00:00:00Z');
     expect(evaluateExpression({ $add: [d, 86400000] })).toEqual(new Date('2020-01-02T00:00:00Z'));

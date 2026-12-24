@@ -235,6 +235,78 @@ const handleMathExtras = (op, expr, ctx) => {
   return undefined;
 };
 
+const handleSetOperators = (op, expr, ctx) => {
+  if (op === '$anyElementTrue' || op === '$allElementsTrue') {
+    const operands = typeOf(expr[op]) === 'array' ? expr[op] : [expr[op]];
+    if (operands.length !== 1) throw new Error(`[expressions] ${op} requires exactly 1 operand`);
+    const value = evaluateOperand(operands[0], ctx);
+    if (typeOf(value) !== 'array')
+      throw new Error(`[expressions] ${op}'s argument must be an array, but is ${typeOf(value === undefined ? null : value)}`);
+    // MongoDB boolean coercion: false, 0, null and undefined elements are falsy.
+    const falsy = (el) => el == null || el === false || el === 0;
+    return {
+      result: op === '$anyElementTrue' ? value.some((el) => !falsy(el)) : value.every((el) => !falsy(el)),
+    };
+  }
+
+  const ops = ['$setUnion', '$setEquals', '$setIntersection', '$setDifference', '$setIsSubset'];
+  if (!ops.includes(op)) return undefined;
+
+  const operands = expr[op];
+  if (typeOf(operands) !== 'array') throw new Error(`[expressions] ${op} requires an array of operands`);
+  if ((op === '$setUnion' || op === '$setEquals') && operands.length < 2)
+    throw new Error(`[expressions] ${op} requires at least 2 operands`);
+  if ((op === '$setDifference' || op === '$setIsSubset') && operands.length !== 2)
+    throw new Error(`[expressions] ${op} requires exactly 2 operands`);
+
+  const values = operands.map((operand) => evaluateOperand(operand, ctx));
+  // $setIsSubset throws on nullish operands; the other set operators return null, as in MongoDB.
+  if (op !== '$setIsSubset' && values.some((v) => v == null)) return { result: null };
+  for (let i = 0; i < values.length; i++) {
+    if (typeOf(values[i]) !== 'array') {
+      if (op === '$setIsSubset')
+        throw new Error(
+          `[expressions] both operands of $setIsSubset must be arrays. ${i === 0 ? 'First' : 'Second'} argument is of type: ${typeOf(values[i] === undefined ? null : values[i])}`,
+        );
+      throw new Error(`[expressions] all operands of ${op} must be arrays. One argument is of type: ${typeOf(values[i])}`);
+    }
+  }
+
+  const contains = (arr, el) => arr.some((other) => deepEqual(other, el));
+
+  if (op === '$setUnion') {
+    const out = [];
+    for (const arr of values) {
+      for (const el of arr) if (!contains(out, el)) out.push(el);
+    }
+    return { result: out };
+  }
+  if (op === '$setDifference') {
+    const out = [];
+    for (const el of values[0]) if (!contains(values[1], el) && !contains(out, el)) out.push(el);
+    return { result: out };
+  }
+  if (op === '$setIntersection') {
+    if (values.length === 0) return { result: [] };
+    const [first, ...rest] = values;
+    const out = [];
+    for (const el of first) if (!contains(out, el) && rest.every((arr) => contains(arr, el))) out.push(el);
+    return { result: out };
+  }
+  if (op === '$setIsSubset') {
+    return { result: values[0].every((el) => contains(values[1], el)) };
+  }
+  // $setEquals: same distinct elements, order and duplicates ignored.
+  const distinct = (arr) => arr.filter((el, i) => !contains(arr.slice(0, i), el));
+  const first = distinct(values[0]);
+  return {
+    result: values.every((arr) => {
+      const other = distinct(arr);
+      return first.length === other.length && first.every((el) => contains(other, el));
+    }),
+  };
+};
+
 const handleComparison = (op, expr, ctx) => {
   const ops = ['$lt', '$lte', '$gt', '$gte', '$eq', '$ne'];
   if (!ops.includes(op)) return undefined;
@@ -658,6 +730,7 @@ const evaluateExpression = (expr, ctx) => {
     handleMathExtras,
     handleComparison,
     handleArrayMembership,
+    handleSetOperators,
     handleStringOperators,
     handleArrayOperators,
     handleDateOperators,
