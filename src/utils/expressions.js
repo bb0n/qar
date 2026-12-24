@@ -154,6 +154,9 @@ const parseDateWithFormat = (value, format) => {
   const parts = { Y: 1970, m: 1, d: 1, H: 0, M: 0, S: 0, L: 0 };
   let dayOfYear = null;
   let offsetMinutes = 0;
+  let isoYear = null;
+  let isoWeek = null;
+  let isoDow = null;
   groups.forEach((spec, i) => {
     const raw = match[i + 1];
     if (spec === 'b' || spec === 'B') {
@@ -166,10 +169,16 @@ const parseDateWithFormat = (value, format) => {
       offsetMinutes = sign * (Number(raw.slice(1, 3)) * 60 + Number(raw.slice(3)));
     } else if (spec === 'Z') {
       offsetMinutes = Number(raw) || 0;
-    } else if (spec === 'w' || spec === 'u') {
+    } else if (spec === 'w') {
+      // Parsed and range-validated like MongoDB, but not used to compute the date.
       if (Number(raw) < 1 || Number(raw) > 7) {
         throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
       }
+    } else if (spec === 'u') {
+      if (Number(raw) < 1 || Number(raw) > 7) {
+        throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
+      }
+      isoDow = Number(raw);
     } else if (spec === 'U') {
       if (Number(raw) < 0 || Number(raw) > 53) {
         throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
@@ -178,13 +187,32 @@ const parseDateWithFormat = (value, format) => {
       if (Number(raw) < 1 || Number(raw) > 53) {
         throw new Error(`[expressions] $dateFromString: "${value}" does not match the format "${format}"`);
       }
+      isoWeek = Number(raw);
     } else if (spec === 'G') {
-      // The ISO year acts as the calendar year in a UTC-only engine.
-      parts.Y = Number(raw);
+      isoYear = Number(raw);
     } else {
       parts[spec] = Number(raw);
     }
   });
+  // Mixing of ISO week dates and natural dates is rejected, like timelib does.
+  const seen = new Set(groups);
+  const naturalY = seen.has('Y');
+  const naturalMD = seen.has('m') || seen.has('d') || seen.has('b') || seen.has('B') || seen.has('j');
+  if ((naturalY && (isoYear != null || isoWeek != null || isoDow != null)) || (isoYear != null && naturalMD)) {
+    throw new Error(`[expressions] $dateFromString: Mixing of ISO dates with natural dates is not allowed`);
+  }
+  if (isoYear != null) {
+    // A missing %V/%u defaults to week 1, day 1. The Monday of ISO week 1 is the
+    // Monday of the week containing January 4th, which can land in the previous
+    // calendar year.
+    const week = isoWeek != null ? isoWeek : 1;
+    const dow = isoDow != null ? isoDow : 1;
+    const jan4 = new Date(0);
+    jan4.setUTCFullYear(isoYear, 0, 4);
+    const week1Monday = jan4.getTime() - ((jan4.getUTCDay() + 6) % 7) * 86400000;
+    const dateMs = week1Monday + ((week - 1) * 7 + (dow - 1)) * 86400000;
+    return new Date(dateMs + parts.H * 3600000 + parts.M * 60000 + parts.S * 1000 + parts.L - offsetMinutes * 60000);
+  }
   if (dayOfYear != null) {
     // A day-of-year specifier replaces the month/day fields, like MongoDB.
     const leap = (parts.Y % 4 === 0 && parts.Y % 100 !== 0) || parts.Y % 400 === 0;

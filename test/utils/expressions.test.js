@@ -1281,8 +1281,46 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $dateFromString: { dateString: '8 2020', format: '%u %Y' } })).toThrow(/does not match the format/);
     expect(() => evaluateExpression({ $dateFromString: { dateString: '54 2020', format: '%U %Y' } })).toThrow(/does not match the format/);
     expect(() => evaluateExpression({ $dateFromString: { dateString: '00 2020', format: '%V %Y' } })).toThrow(/does not match the format/);
+    // ISO week dates are computed like timelib: %G + %V + %u select a real date,
+    // not calendar year/month/day (ISO 2024-W12-1 = Monday 2024-03-18).
+    expect(evaluateExpression({ $dateFromString: { dateString: '2020-08-7', format: '%G-%V-%u' } })).toEqual(
+      new Date('2020-02-23T00:00:00Z'),
+    );
     expect(evaluateExpression({ $dateFromString: { dateString: '2024 12', format: '%G %V' } })).toEqual(
-      new Date('2024-01-01T00:00:00Z'),
+      new Date('2024-03-18T00:00:00Z'),
+    );
+    // A missing %V/%u defaults to week 1, day 1; the Monday of ISO week 1 can land
+    // in the previous calendar year (ISO 2015-W01-1 = 2014-12-29).
+    expect(evaluateExpression({ $dateFromString: { dateString: '2015', format: '%G' } })).toEqual(
+      new Date('2014-12-29T00:00:00Z'),
+    );
+    expect(evaluateExpression({ $dateFromString: { dateString: '2025-01', format: '%G-%V' } })).toEqual(
+      new Date('2024-12-30T00:00:00Z'),
+    );
+    // Time fields combine with an ISO week date.
+    expect(evaluateExpression({ $dateFromString: { dateString: '2020-08-7 12:05:28', format: '%G-%V-%u %H:%M:%S' } })).toEqual(
+      new Date('2020-02-23T12:05:28.000Z'),
+    );
+    // %w is parsed and range-validated like MongoDB, but does not influence the date.
+    expect(evaluateExpression({ $dateFromString: { dateString: '3 2020', format: '%w %Y' } })).toEqual(
+      new Date('2020-01-01T00:00:00Z'),
+    );
+    // Mixing ISO week dates with natural dates is rejected, like timelib.
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '2020-02-08', format: '%G-%m-%d' } })).toThrow(
+      /Mixing of ISO dates with natural dates/,
+    );
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '2020-08', format: '%Y-%V' } })).toThrow(
+      /Mixing of ISO dates with natural dates/,
+    );
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '2020 2020', format: '%G %Y' } })).toThrow(
+      /Mixing of ISO dates with natural dates/,
+    );
+    expect(() => evaluateExpression({ $dateFromString: { dateString: '1 2020', format: '%u %Y' } })).toThrow(
+      /Mixing of ISO dates with natural dates/,
+    );
+    // But %V/%u next to month/day (without %Y or %G) is only ignored, like timelib warns.
+    expect(evaluateExpression({ $dateFromString: { dateString: '02-08 1', format: '%m-%d %u' } })).toEqual(
+      new Date('1970-02-08T00:00:00Z'),
     );
     // %Z parses a whole-number-of-minutes UTC offset.
     expect(evaluateExpression({ $dateFromString: { dateString: '2020-01-31 12:05:28 60', format: '%Y-%m-%d %H:%M:%S %Z' } })).toEqual(
