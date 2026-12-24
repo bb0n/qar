@@ -49,6 +49,16 @@ describe('IndexManager', () => {
   });
 
 
+
+  test('uses boolean range bounds', () => {
+    const items = [{ active: true }, { active: false }, { active: true }];
+    const manager = new IndexManager(items);
+    manager.createIndex({ active: 1 });
+
+    expect(manager.getCandidates({ active: { $gt: false } })).toEqual([items[0], items[2]]);
+    expect(manager.getCandidates({ active: { $lte: false } })).toEqual([items[1]]);
+  });
+
   test('excludes NaN and invalid dates from sorted range entries', () => {
     const items = [
       { value: NaN },

@@ -517,7 +517,7 @@ products.dropIndexes(); // remove all indexes
 - Single-field indexes with ascending (`1`) or descending (`-1`) key direction.
 - Dotted field paths, custom index names, and MongoDB-style default names.
 - Automatic index selection for direct equality, `$eq`, `$gt`, `$gte`, `$lt`, and `$lte` predicates in `find()`, `findOne()`, `count()`, `exists()`, `distinct()`, and a first-stage aggregation `$match`.
-- Range scans support number, string, boolean, and Date bounds. Combined lower and upper bounds are supported.
+- Range scans support number, string, and boolean bounds. Combined lower and upper bounds are supported. Date objects are not accepted in Qar's source data by the constructor's current data validation.
 - Index candidates are always checked by Qar's normal query matcher.
 
 **Index maintenance is the caller's responsibility.** Qar retains the original array reference and does not observe external mutations. If documents are inserted, removed, reordered, or an indexed value changes, drop and recreate the affected index before relying on indexed queries. An out-of-date index can omit valid results. Queries without a suitable index continue to use a full collection scan.
