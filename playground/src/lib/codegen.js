@@ -236,7 +236,7 @@ export function asExpression(code) {
 export function proCodeSnippet(collections, editorText) {
   const expr = asExpression(editorText);
   const rhs = expr ?? `(() => {\n${editorText.split('\n').map((l) => `  ${l}`).join('\n')}\n})()`;
-  const used = new Set(collections.filter((c) => new RegExp(`(?<![\\w$])${c.name.replace(/\$/g, '\\$')}(?![\\w$])`).test(editorText)).map((c) => c.name));
+  const used = new Set(collections.filter((c) => new RegExp(`(?<![\\w$])${c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`).test(editorText)).map((c) => c.name));
   return `${codeHeader(collections, used)}const result = ${rhs};\n\nconsole.log(result);`;
 }
 
