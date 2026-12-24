@@ -105,22 +105,26 @@ describe('aggregate extended', () => {
     expect(res[0].tagRef).toEqual(['x']);
   });
 
-  test('project supports string field references in exclusion mode', () => {
+  test('project cannot mix exclusion with computed inclusion like MongoDB', () => {
     const docs = new Qar([{ id: 1, name: 'b', tags: ['y'], val: 2 }]);
-    const res = docs.aggregate([{ $project: { val: 0, tagRef: '$tags' } }]);
-    expect(res.length).toBe(1);
-    expect(res[0].val).toBeUndefined();
-    expect(res[0].tagRef).toEqual(['y']);
+    // MongoDB rejects mixing an exclusion into an inclusion $project.
+    expect(() => docs.aggregate([{ $project: { val: 0, tagRef: '$tags' } }])).toThrow(
+      /cannot exclude field "val"/,
+    );
+    // Pure exclusion with a computed value is not a thing: exclusion $project keeps
+    // every field except the excluded ones.
+    const res = docs.aggregate([{ $project: { val: 0 } }]);
+    expect(res).toEqual([{ id: 1, name: 'b', tags: ['y'] }]);
   });
 
   test('unwind preserveNull and group with object _id and null _id', () => {
     const docs = new Qar([{ id: 1, cat: 'a' }, { id: 2 }]);
 
-    // unwind non-array with preserveNull should keep each doc and set missing field to null
+    // unwind non-array with preserveNull keeps each doc and omits the missing field
     const unwound = docs.aggregate([{ $unwind: { path: '$tags', preserveNullAndEmptyArrays: true } }]);
     expect(Array.isArray(unwound)).toBe(true);
     expect(unwound).toHaveLength(2);
-    expect(unwound.every((d) => d.tags === null)).toBe(true);
+    expect(unwound.every((d) => !Object.prototype.hasOwnProperty.call(d, 'tags'))).toBe(true);
 
     // group with object _id should produce distinct groups for distinct evaluated object keys
     const g1 = new Qar([
@@ -142,12 +146,46 @@ describe('aggregate extended', () => {
     expect(gNull.length).toBe(1);
   });
 
-  test('group with unknown accumulator yields null field', () => {
+  test('unknown group accumulators throw like MongoDB', () => {
     const data = new Qar([{ a: 1 }, { a: 2 }]);
-    const res = data.aggregate([{ $group: { _id: null, weird: { $unknown: '$a' } } }]);
-    expect(res.length).toBe(1);
-    expect(Object.prototype.hasOwnProperty.call(res[0], 'weird')).toBe(true);
-    expect(res[0].weird).toBeNull();
+    expect(() => data.aggregate([{ $group: { _id: null, weird: { $unknown: '$a' } } }])).toThrow(
+      /unknown group accumulator: \$unknown/,
+    );
+    // Non-object accumulator specs throw too (typo safety).
+    expect(() => data.aggregate([{ $group: { _id: null, n: '$a' } }])).toThrow(/invalid \$group accumulator for "n"/);
+    expect(() => data.aggregate([{ $group: { _id: null, n: 1 } }])).toThrow(/invalid \$group accumulator for "n"/);
+    // A missing _id is rejected, like MongoDB.
+    expect(() => data.aggregate([{ $group: { n: { $sum: 1 } } }])).toThrow(/_id is required/);
+    // A non-object or null $group spec is rejected.
+    expect(() => data.aggregate([{ $group: null }])).toThrow(/invalid \$group spec/);
+    // An accumulator must contain exactly one operator.
+    expect(() => data.aggregate([{ $group: { _id: null, n: { $sum: '$a', $avg: '$a' } } }])).toThrow(
+      /invalid \$group accumulator for "n"/,
+    );
+  });
+
+  test('$addToSet and $count accumulators work like MongoDB', () => {
+    const data = new Qar([
+      { k: 'a', v: 1 },
+      { k: 'a', v: 2 },
+      { k: 'a', v: 1 },
+      { k: 'b' },
+      { k: 'b', v: 3 },
+    ]);
+    const res = data.aggregate([{ $group: { _id: '$k', set: { $addToSet: '$v' }, n: { $count: {} } } }]);
+    expect(res).toStrictEqual([
+      { _id: 'a', set: [1, 2], n: 3 },
+      { _id: 'b', set: [3], n: 2 },
+    ]);
+    // Objects dedupe by deep equality, keeping first-seen order.
+    const objRes = new Qar([
+      { k: 'g', o: { a: 1 } },
+      { k: 'g', o: { a: 1 } },
+      { k: 'g', o: { a: 2 } },
+    ]).aggregate([{ $group: { _id: '$k', set: { $addToSet: '$o' } } }]);
+    expect(objRes).toStrictEqual([{ _id: 'g', set: [{ a: 1 }, { a: 2 }] }]);
+    // $count requires an empty object operand.
+    expect(() => new Qar([{ a: 1 }]).aggregate([{ $group: { _id: null, n: { $count: 1 } } }])).toThrow(/\$count/);
   });
 
   test('unwind getPath variants and empty spec rejection, sort null, project exclusion with expressions', () => {
@@ -173,10 +211,17 @@ describe('aggregate extended', () => {
     const sorted = docs.aggregate([{ $sort: null }]);
     expect(sorted.length).toBe(docs.count());
 
-    // projection exclusion mode with expression
-    const proj = docs.aggregate([{ $project: { val: 0, doubled: { $multiply: ['$val', 2] } } }]);
+    // projection exclusion mode deletes only the excluded fields; mixing an
+    // exclusion with a computed value throws, like MongoDB
+    const proj = docs.aggregate([{ $project: { val: 0 } }]);
     expect(proj.every((p) => p.val === undefined)).toBe(true);
-    expect(proj.every((p) => Object.prototype.hasOwnProperty.call(p, 'doubled'))).toBe(true);
+    expect(proj).toEqual([
+      { id: 1, tags: ['x', 'y'] },
+      { id: 2 },
+    ]);
+    expect(() => docs.aggregate([{ $project: { val: 0, doubled: { $multiply: ['$val', 2] } } }])).toThrow(
+      /cannot exclude field "val"/,
+    );
   });
 
   test('unwind string shorthand and unknown pipeline stage', () => {
@@ -305,7 +350,7 @@ describe('aggregate extended', () => {
     expect(res[0].total).toBe(30);
   });
 
-  test('$first keeps an explicit undefined first value', () => {
+  test('$first and $last return null for missing and undefined values like MongoDB', () => {
     const res = aggregate(
       [
         { k: 'explicit', v: undefined, id: 1 },
@@ -313,12 +358,47 @@ describe('aggregate extended', () => {
         { k: 'missing', id: 3 },
         { k: 'missing', v: 7, id: 4 },
       ],
-      [{ $group: { _id: '$k', first: { $first: '$v' } } }],
+      [{ $group: { _id: '$k', first: { $first: '$v' }, last: { $last: '$v' } } }],
+    );
+    // 'explicit': first document has an undefined value → null; last document has v=5.
+    // 'missing': only the last document has a value → first is null, last is 7.
+    expect(res).toStrictEqual([
+      { _id: 'explicit', first: null, last: 5 },
+      { _id: 'missing', first: null, last: 7 },
+    ]);
+  });
+
+  test('$min and $max ignore null and missing values like MongoDB', () => {
+    const res = aggregate(
+      [
+        { k: 'mixed', v: 5 },
+        { k: 'mixed', v: null },
+        { k: 'mixed' },
+        { k: 'null-only', v: null },
+        { k: 'null-only' },
+        { k: 'max-null', v: null },
+        { k: 'max-null', v: 3 },
+      ],
+      [{ $group: { _id: '$k', lo: { $min: '$v' }, hi: { $max: '$v' } } }],
     );
     expect(res).toStrictEqual([
-      { _id: 'explicit', first: undefined },
-      { _id: 'missing', first: undefined },
+      { _id: 'mixed', lo: 5, hi: 5 },
+      { _id: 'null-only', lo: null, hi: null },
+      { _id: 'max-null', lo: 3, hi: 3 },
     ]);
+  });
+
+  test('$push and $addToSet ignore missing values like MongoDB', () => {
+    const res = aggregate(
+      [
+        { k: 'a', v: 1 },
+        { k: 'a' },
+        { k: 'a', v: null },
+      ],
+      [{ $group: { _id: '$k', pushed: { $push: '$v' }, set: { $addToSet: '$v' } } }],
+    );
+    // Missing values are skipped; explicit null values are kept.
+    expect(res).toStrictEqual([{ _id: 'a', pushed: [1, null], set: [1, null] }]);
   });
 
   test('sort comparator returns 0 for equal keys', () => {
@@ -385,10 +465,10 @@ describe('aggregate extended', () => {
     expect(res.length).toBe(2);
   });
 
-  test('unwind preserveNull converts empty nested array field to null', () => {
+  test('unwind preserveNull omits empty nested array field like MongoDB', () => {
     const docs = new Qar([{ id: 1, meta: { tags: [] } }]);
     const res = docs.aggregate([{ $unwind: { path: '$meta.tags', preserveNullAndEmptyArrays: true } }]);
-    expect(res).toEqual([{ id: 1, meta: { tags: null } }]);
+    expect(res).toEqual([{ id: 1, meta: {} }]);
   });
 
   test('unwind does not partially write through an unsafe path segment', () => {
@@ -578,11 +658,72 @@ describe('aggregate extended', () => {
     expect(res[0].user).toEqual([{ _id: 10, name: 'Alice' }]);
   });
 
-  test('$lookup with undefined localValue returns empty array', () => {
-    const orders = new Qar([{ orderId: 1 }]); // no userId field
+  test('$lookup with missing local field and non-null foreign values returns empty array', () => {
+    const orders = new Qar([{ orderId: 1 }]);
     const users = new Qar([{ _id: 10, name: 'Alice' }]);
     const res = orders.aggregate([{ $lookup: { from: users, localField: 'userId', foreignField: '_id', as: 'user' } }]);
     expect(res[0].user).toEqual([]);
+  });
+
+  test('$lookup with missing or null foreign values matches like MongoDB', () => {
+    const orders = new Qar([{ orderId: 1 }, { orderId: 2, userId: null }]);
+    const users = [
+      { _id: 10, name: 'NullRef', ref: null },
+      { _id: 11, name: 'NoRef' },
+    ];
+    const res = orders.aggregate([{ $lookup: { from: users, localField: 'userId', foreignField: 'ref', as: 'u' } }]);
+    // Missing local matches null and missing foreign values; explicit null matches too.
+    expect(res[0].u).toEqual([{ _id: 10, name: 'NullRef', ref: null }, { _id: 11, name: 'NoRef' }]);
+    expect(res[1].u).toEqual([{ _id: 10, name: 'NullRef', ref: null }, { _id: 11, name: 'NoRef' }]);
+  });
+
+  test('$lookup array fields match element-wise in both directions like MongoDB', () => {
+    const orders = new Qar([
+      { id: 1, tags: ['x', 'y'] },
+      { id: 2, tag: 'x' },
+    ]);
+    const targets = [
+      { _id: 10, name: 'TagX', keys: ['x'] },
+      { _id: 11, name: 'TagY', key: 'y' },
+      { _id: 12, name: 'Whole', keys: ['x', 'y'] },
+    ];
+    // Array localField matches scalar and array foreign fields through elements.
+    const res = orders.aggregate([{ $lookup: { from: targets, localField: 'tags', foreignField: 'key', as: 'hit' } }]);
+    expect(res[0].hit).toEqual([{ _id: 11, name: 'TagY', key: 'y' }]);
+    // Duplicate elements in the local array do not duplicate matches.
+    const dupRes = new Qar([{ id: 9, tags: ['x', 'x', 'y'] }]).aggregate([
+      { $lookup: { from: [{ _id: 1, name: 'X', key: 'x' }], localField: 'tags', foreignField: 'key', as: 'hit' } },
+    ]);
+    expect(dupRes[0].hit).toEqual([{ _id: 1, name: 'X', key: 'x' }]);
+    // Scalar localField matches array foreign fields through their elements.
+    const res2 = orders.aggregate([{ $lookup: { from: targets, localField: 'tag', foreignField: 'keys', as: 'hit' } }]);
+    expect(res2[1].hit).toEqual([{ _id: 10, name: 'TagX', keys: ['x'] }, { _id: 12, name: 'Whole', keys: ['x', 'y'] }]);
+  });
+
+  test('$lookup dotted as creates a nested output field like MongoDB', () => {
+    const orders = new Qar([{ id: 1, userId: 10 }]);
+    const users = [{ _id: 10, name: 'Alice' }];
+    const res = orders.aggregate([
+      { $lookup: { from: users, localField: 'userId', foreignField: '_id', as: 'owner.user' } },
+    ]);
+    expect(res[0]).toEqual({ id: 1, userId: 10, owner: { user: [{ _id: 10, name: 'Alice' }] } });
+  });
+
+  test('$project accepts true as an include value and omits missing computed fields', () => {
+    const docs = [{ id: 1, name: 'A', nested: { score: 10 } }];
+    expect(aggregate(docs, [{ $project: { id: 1, name: true } }])).toEqual([{ id: 1, name: 'A' }]);
+    // false excludes, like 0 (pure exclusion projection).
+    expect(aggregate(docs, [{ $project: { name: false } }])).toEqual([{ id: 1, nested: { score: 10 } }]);
+    // _id may still be excluded from an inclusion projection.
+    expect(aggregate(docs, [{ $project: { id: true, name: 1, _id: 0 } }])).toEqual([{ id: 1, name: 'A' }]);
+    // A computed field resolving to missing is omitted, like MongoDB's $$REMOVE.
+    expect(aggregate(docs, [{ $project: { id: 1, gone: { $cond: [false, '$$REMOVE', '$$REMOVE'] } } }])).toEqual([
+      { id: 1 },
+    ]);
+    // Unsupported values throw instead of being silently dropped.
+    expect(() => aggregate(docs, [{ $project: { id: 1, name: 2 } }])).toThrow(/unsupported \$project value/);
+    expect(() => aggregate(docs, [{ $project: { id: 'x' } }])).toThrow(/unsupported \$project value/);
+    expect(() => aggregate(docs, [{ $project: { id: null } }])).toThrow(/unsupported \$project value/);
   });
 
   test('$lookup with localValue not in foreignMap returns empty array', () => {
@@ -734,8 +875,23 @@ describe('aggregate extended', () => {
       ],
       [{ $group: { _id: '$k', total: { $sum: '$v' } } }],
     );
-    expect(res.length).toBe(8);
-    expect(res.map((r) => r.total).sort((a, b) => a - b)).toEqual([1, 2, 4, 8, 16, 32, 64, 128]);
+    // A missing key groups together with null, like MongoDB.
+    expect(res.length).toBe(7);
+    const nullGroup = res.find((r) => r._id === null);
+    expect(nullGroup.total).toBe(65);
+    expect(res.map((r) => r.total).sort((a, b) => a - b)).toEqual([2, 4, 8, 16, 32, 65, 128]);
+  });
+
+  test('$group collapses a missing _id field into the null group like MongoDB', () => {
+    const res = aggregate(
+      [
+        { k: null, v: 1 },
+        { v: 2 },
+        { k: undefined, v: 4 },
+      ],
+      [{ $group: { _id: '$k', total: { $sum: '$v' } } }],
+    );
+    expect(res).toEqual([{ _id: null, total: 7 }]);
   });
 
   test('$group object keys are escape-safe for delimiter-heavy strings', () => {
@@ -774,8 +930,42 @@ describe('aggregate extended', () => {
       { _id: 1, value: 'scalar' },
       { _id: 2, value: 7 },
       { _id: 3, value: null },
-      { _id: 4, value: null },
+      // A missing path omits the field entirely, like MongoDB.
+      { _id: 4 },
     ]);
+  });
+
+  test('$unwind includeArrayIndex tracks element positions like MongoDB', () => {
+    const docs = [
+      { _id: 1, items: ['a', 'b'] },
+      { _id: 2, value: 'scalar' },
+      { _id: 3, value: null },
+      { _id: 4 },
+      { _id: 5, items: [] },
+    ];
+    expect(
+      aggregate(docs, [{ $unwind: { path: '$items', includeArrayIndex: 'idx', preserveNullAndEmptyArrays: true } }]),
+    ).toEqual([
+      { _id: 1, items: 'a', idx: 0 },
+      { _id: 1, items: 'b', idx: 1 },
+      { _id: 2, value: 'scalar', idx: null },
+      { _id: 3, value: null, idx: null },
+      { _id: 4, idx: null },
+      { _id: 5, idx: null },
+    ]);
+    // Without preserveNull, missing/empty/null paths produce no output document.
+    expect(aggregate(docs, [{ $unwind: { path: '$items', includeArrayIndex: 'idx' } }])).toEqual([
+      { _id: 1, items: 'a', idx: 0 },
+      { _id: 1, items: 'b', idx: 1 },
+    ]);
+    // A scalar unwind gets index 0.
+    expect(aggregate(docs, [{ $unwind: { path: '$value', includeArrayIndex: 'i' } }])).toEqual([
+      { _id: 2, value: 'scalar', i: 0 },
+    ]);
+    // A non-string includeArrayIndex is rejected.
+    expect(() => aggregate(docs, [{ $unwind: { path: '$items', includeArrayIndex: 3 } }])).toThrow(
+      /includeArrayIndex must be a non-empty string/,
+    );
   });
 
   test('system variables work in $project, $group and accumulators', () => {
