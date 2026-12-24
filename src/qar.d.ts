@@ -283,7 +283,7 @@ export type Pipeline<T = any> = Array<
  *  .toArray();
  * // results: [{ name: 'Alice' }]
  */
-declare class QueryCursor<T = any> {
+export declare class QueryCursor<T = any> {
   /**
    * Creates a new QueryCursor instance with the given items, query, and projection.
    * @param {T[]} [items] - The array of items to query. Defaults to an empty array.
