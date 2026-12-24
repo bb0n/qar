@@ -400,7 +400,7 @@ products.find({ $expr: { $gte: [{ $sqrt: '$area' }, 5] } });
 
 #### String
 
-`$concat`, `$toLower`, `$toUpper`, `$substr`, `$substrCP`, `$strLenCP`, `$indexOfCP`, `$split`, `$trim`, `$ltrim`, `$rtrim`, `$regexMatch`, `$replaceAll`, `$strLenBytes`, `$indexOfBytes`, `$regexFind`
+`$concat`, `$toLower`, `$toUpper`, `$substr`, `$substrCP`, `$strLenCP`, `$indexOfCP`, `$split`, `$trim`, `$ltrim`, `$rtrim`, `$regexMatch`, `$replaceAll`, `$strLenBytes`, `$indexOfBytes`, `$regexFind`, `$regexFindAll`, `$replaceOne`
 
 ```javascript
 // Concatenate fields
@@ -416,6 +416,12 @@ posts.aggregate([{ $project: { bytes: { $strLenBytes: '$title' } } }]);
 
 // First regex match as { match, idx, captures } — idx is a code point index, null when nothing matches
 posts.aggregate([{ $project: { tag: { $regexFind: { input: '$body', regex: '#(\\w+)' } } } }]);
+
+// Every match as an array of { match, idx, captures } — empty array when nothing matches
+posts.aggregate([{ $project: { tags: { $regexFindAll: { input: '$body', regex: '#(\\w+)' } } } }]);
+
+// Replace the first occurrence only (a regex find replaces the first match, $replaceAll every one)
+users.aggregate([{ $project: { name: { $replaceOne: { input: '$name', find: '  ', replacement: ' ' } } } }]);
 ```
 
 #### Array
@@ -1131,7 +1137,7 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 98   | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 100  | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
 | Bundle size (gzipped) | ✅ ~16KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 

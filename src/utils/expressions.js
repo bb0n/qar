@@ -482,6 +482,19 @@ const handleArrayMembership = (op, expr, ctx) => {
   return { result: list.some((el) => deepEqual(el, value)) };
 };
 
+// "/pattern/flags" string form, or null when the value is not in that shape.
+// Empty inline flags fall back to the given options; both given together is an error.
+const regexFromString = (value, options, op) => {
+  if (!value.startsWith('/') || value.lastIndexOf('/') <= 0) return null;
+  const lastSlash = value.lastIndexOf('/');
+  const source = value.slice(1, lastSlash);
+  const inlineFlags = value.slice(lastSlash + 1);
+  if (inlineFlags === '') return new RegExp(source, options);
+  if (options !== undefined)
+    throw new Error(`[expressions] ${op} options cannot be specified in both the regex and the options field`);
+  return new RegExp(source, inlineFlags);
+};
+
 const handleStringOperators = (op, expr, ctx) => {
   if (op === '$strLenCP') {
     const val = evaluateOperand(expr[op], ctx);
@@ -547,27 +560,43 @@ const handleStringOperators = (op, expr, ctx) => {
     return { result: String(sourceString).split(delim) };
   }
 
-  if (op === '$replaceAll') {
+  if (op === '$replaceOne' || op === '$replaceAll') {
     const spec = expr[op];
-    if (typeOf(spec) !== 'object') throw new Error(`[expressions] $replaceAll requires an object argument`);
+    if (typeOf(spec) !== 'object') throw new Error(`[expressions] ${op} requires an object argument`);
     if (spec.input === undefined || spec.find === undefined || spec.replacement === undefined)
-      throw new Error(`[expressions] $replaceAll requires input, find and replacement fields`);
+      throw new Error(`[expressions] ${op} requires input, find and replacement fields`);
     const input = evaluateOperand(spec.input, ctx);
-    const find = evaluateOperand(spec.find, ctx);
     const replacement = evaluateOperand(spec.replacement, ctx);
+    // A regex literal in the spec would be evaluated as an expression object, so take it before evaluation.
+    const find = spec.find instanceof RegExp ? spec.find : evaluateOperand(spec.find, ctx);
     if (input != null && typeOf(input) !== 'string')
-      throw new Error(`[expressions] $replaceAll requires string arguments`);
-    if (find != null && typeOf(find) !== 'string')
-      throw new Error(`[expressions] $replaceAll requires string arguments`);
+      throw new Error(`[expressions] ${op} requires string arguments`);
     if (replacement != null && typeOf(replacement) !== 'string')
-      throw new Error(`[expressions] $replaceAll requires string arguments`);
+      throw new Error(`[expressions] ${op} requires string arguments`);
+    if (find != null && typeOf(find) !== 'string' && !(find instanceof RegExp))
+      throw new Error(`[expressions] ${op} requires string arguments`);
     if (input == null || find == null || replacement == null) return { result: null };
-    // Empty find matches at every position, as in MongoDB: ".." with "abc" -> "abc.abc.abc".
-    if (find === '') {
+    // MongoDB does not interpret $-sequences in the replacement string.
+    const put = () => replacement;
+    let result;
+    if (find instanceof RegExp) {
+      if (op === '$replaceAll') {
+        result = input.replace(new RegExp(find.source, find.flags.includes('g') ? find.flags : `${find.flags}g`), put);
+      } else {
+        const match = new RegExp(find.source, find.flags).exec(input);
+        result = match ? input.slice(0, match.index) + replacement + input.slice(match.index + match[0].length) : input;
+      }
+    } else if (find === '') {
+      // Empty find matches at every position, as in MongoDB: ".." with "abc" -> "abc.abc.abc".
       const chars = Array.from(input);
-      return { result: chars.length === 0 ? replacement : replacement + chars.join(replacement) + replacement };
+      result = chars.length === 0 ? replacement : replacement + chars.join(replacement) + replacement;
+    } else if (op === '$replaceOne') {
+      const idx = input.indexOf(find);
+      result = idx === -1 ? input : input.slice(0, idx) + replacement + input.slice(idx + find.length);
+    } else {
+      result = input.split(find).join(replacement);
     }
-    return { result: input.split(find).join(replacement) };
+    return { result };
   }
 
   if (op === '$regexMatch') {
@@ -580,47 +609,36 @@ const handleStringOperators = (op, expr, ctx) => {
     return { result: pattern.test(input) };
   }
 
-  if (op === '$regexFind') {
+  if (op === '$regexFind' || op === '$regexFindAll') {
     const spec = expr[op];
-    if (typeOf(spec) !== 'object') throw new Error(`[expressions] $regexFind requires an object argument`);
+    if (typeOf(spec) !== 'object') throw new Error(`[expressions] ${op} requires an object argument`);
     const input = evaluateOperand(spec.input, ctx);
     if (input == null) return { result: null };
-    if (typeOf(input) !== 'string') throw new Error(`[expressions] $regexFind requires a string input`);
+    if (typeOf(input) !== 'string') throw new Error(`[expressions] ${op} requires a string input`);
     const options = spec.options !== undefined ? String(evaluateOperand(spec.options, ctx)) : undefined;
     let pattern;
     if (spec.regex instanceof RegExp) {
       if (options !== undefined)
-        throw new Error(`[expressions] $regexFind options cannot be specified in both the regex and the options field`);
+        throw new Error(`[expressions] ${op} options cannot be specified in both the regex and the options field`);
       pattern = spec.regex;
     } else {
       const regexOperand = evaluateOperand(spec.regex, ctx);
       if (typeOf(regexOperand) !== 'string')
-        throw new Error(`[expressions] $regexFind requires a string or regex pattern`);
-      if (regexOperand.startsWith('/') && regexOperand.lastIndexOf('/') > 0) {
-        const lastSlash = regexOperand.lastIndexOf('/');
-        const source = regexOperand.slice(1, lastSlash);
-        const inlineFlags = regexOperand.slice(lastSlash + 1);
-        if (inlineFlags === '') {
-          pattern = new RegExp(source, options);
-        } else {
-          if (options !== undefined)
-            throw new Error(`[expressions] $regexFind options cannot be specified in both the regex and the options field`);
-          pattern = new RegExp(source, inlineFlags);
-        }
-      } else {
-        pattern = new RegExp(regexOperand, options);
-      }
+        throw new Error(`[expressions] ${op} requires a string or regex pattern`);
+      pattern = regexFromString(regexOperand, options, op) ?? new RegExp(regexOperand, options);
     }
-    // Fresh clone: exec on a regex with g/y flags mutates lastIndex; the caller's pattern must stay stateless.
-    const match = new RegExp(pattern.source, pattern.flags).exec(input);
-    if (!match) return { result: null };
-    return {
-      result: {
-        match: match[0],
-        idx: Array.from(input.slice(0, match.index)).length,
-        captures: match.slice(1).map((c) => (c === undefined ? null : c)),
-      },
-    };
+    const toResult = (match) => ({
+      match: match[0],
+      idx: Array.from(input.slice(0, match.index)).length,
+      captures: match.slice(1).map((c) => (c === undefined ? null : c)),
+    });
+    if (op === '$regexFind') {
+      // Fresh clone: exec on a regex with g/y flags mutates lastIndex; the caller's pattern must stay stateless.
+      const match = new RegExp(pattern.source, pattern.flags).exec(input);
+      return { result: match ? toResult(match) : null };
+    }
+    // matchAll requires the global flag (duplicates are invalid).
+    return { result: Array.from(input.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)), toResult) };
   }
 
   return undefined;

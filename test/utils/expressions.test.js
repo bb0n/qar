@@ -750,6 +750,11 @@ describe('expressions extensions', () => {
 
   test('$replaceAll replaces every occurrence and propagates nullish arguments', () => {
     expect(evaluateExpression({ $replaceAll: { input: 'abc->defg->hij', find: '->', replacement: '.' } })).toBe('abc.defg.hij');
+    expect(evaluateExpression({ $replaceAll: { input: 'blue paint with blue paintbrush', find: /\bblue paint\b/, replacement: 'red paint' } })).toBe(
+      'red paint with blue paintbrush',
+    );
+    expect(evaluateExpression({ $replaceAll: { input: 'abc', find: '/b/', replacement: '.' } })).toBe('abc');
+    expect(evaluateExpression({ $replaceAll: { input: 'a-a', find: /a/g, replacement: 'x' } })).toBe('x-x');
     expect(evaluateExpression({ $replaceAll: { input: '..', find: '.', replacement: 'abc' } })).toBe('abcabc');
     expect(evaluateExpression({ $replaceAll: { input: 'abcd', find: 'xyz', replacement: 'y' } })).toBe('abcd');
     // Empty find matches at every position, as in MongoDB.
@@ -870,6 +875,64 @@ describe('expressions extensions', () => {
     const gre = /a/g;
     expect(evaluateExpression({ $regexFind: { input: 'banana', regex: gre } }).idx).toBe(1);
     expect(evaluateExpression({ $regexFind: { input: 'banana', regex: gre } }).idx).toBe(1);
+  });
+
+  test('$regexFindAll returns every match with null placeholders for missing captures', () => {
+    expect(evaluateExpression({ $regexFindAll: { input: 'banana', regex: /an/ } })).toEqual([
+      { match: 'an', idx: 1, captures: [] },
+      { match: 'an', idx: 3, captures: [] },
+    ]);
+    expect(evaluateExpression({ $regexFindAll: { input: 'banana', regex: 'a', options: 'g' } }).map((m) => m.idx)).toEqual([
+      1, 3, 5,
+    ]);
+    expect(evaluateExpression({ $regexFindAll: { input: 'Carol', regex: /(C(ar)*)ol/ } })).toEqual([
+      { match: 'Carol', idx: 0, captures: ['Car', 'ar'] },
+    ]);
+    expect(evaluateExpression({ $regexFindAll: { input: 'Colleen', regex: /(C(ar)*)ol/ } })).toEqual([
+      { match: 'Col', idx: 0, captures: ['C', null] },
+    ]);
+    // Code point index, not UTF-8 byte index.
+    expect(evaluateExpression({ $regexFindAll: { input: 'métier work', regex: /tier/ } }).map((m) => m.idx)).toEqual([2]);
+    expect(evaluateExpression({ $regexFindAll: { input: 'First lines\nsecond line', regex: '/^second/', options: 'm' } }).map((m) => m.match)).toEqual([
+      'second',
+    ]);
+    expect(evaluateExpression({ $regexFindAll: { input: 'Single LINE', regex: '/line/i' } }).map((m) => m.match)).toEqual(['LINE']);
+    expect(evaluateExpression({ $regexFindAll: { input: 'no match', regex: /xyz/ } })).toEqual([]);
+    expect(evaluateExpression({ $regexFindAll: { input: null, regex: 'x' } })).toBeNull();
+    expect(evaluateExpression({ $regexFindAll: { input: '$missing', regex: 'x' } })).toBeNull();
+    expect(() => evaluateExpression({ $regexFindAll: { input: 1, regex: 'x' } })).toThrow(/\$regexFindAll requires a string input/);
+    expect(() => evaluateExpression({ $regexFindAll: { input: 'a', regex: 1 } })).toThrow(
+      /\$regexFindAll requires a string or regex pattern/,
+    );
+    expect(() => evaluateExpression({ $regexFindAll: { input: 'a', regex: /x/i, options: 'i' } })).toThrow(
+      /options cannot be specified in both/,
+    );
+    expect(() => evaluateExpression({ $regexFindAll: ['a', 'x'] })).toThrow(/\$regexFindAll requires an object argument/);
+  });
+
+  test('$replaceOne replaces the first occurrence of a string or regex', () => {
+    expect(evaluateExpression({ $replaceOne: { input: 'blue paint', find: 'blue', replacement: 'red' } })).toBe('red paint');
+    expect(evaluateExpression({ $replaceOne: { input: 'blue paint', find: /blue/, replacement: 'red' } })).toBe('red paint');
+    expect(evaluateExpression({ $replaceOne: { input: 'blue paint with blue paintbrush', find: /\bblue\b/, replacement: 'red' } })).toBe(
+      'red paint with blue paintbrush',
+    );
+    expect(evaluateExpression({ $replaceOne: { input: 'abcd', find: 'xyz', replacement: 'y' } })).toBe('abcd');
+    expect(evaluateExpression({ $replaceOne: { input: 'abcd', find: /xyz/, replacement: 'y' } })).toBe('abcd');
+    expect(evaluateExpression({ $replaceOne: { input: 'abc', find: 'b', replacement: { $literal: '$&X' } } })).toBe('a$&Xc');
+    expect(evaluateExpression({ $replaceOne: { input: null, find: 'a', replacement: 'b' } })).toBeNull();
+    expect(evaluateExpression({ $replaceOne: { input: 'a', find: null, replacement: 'b' } })).toBeNull();
+    expect(evaluateExpression({ $replaceOne: { input: 'a', find: 'a', replacement: null } })).toBeNull();
+    expect(evaluateExpression({ $replaceOne: { input: '$missing', find: 'a', replacement: 'b' } })).toBeNull();
+    expect(() => evaluateExpression({ $replaceOne: { input: 'a', find: 1, replacement: 'b' } })).toThrow(
+      /\$replaceOne requires string arguments/,
+    );
+    expect(() => evaluateExpression({ $replaceOne: { input: 'a', find: 'a', replacement: 1 } })).toThrow(
+      /\$replaceOne requires string arguments/,
+    );
+    expect(() => evaluateExpression({ $replaceOne: { input: 'a' } })).toThrow(
+      /\$replaceOne requires input, find and replacement fields/,
+    );
+    expect(() => evaluateExpression({ $replaceOne: ['a', 'b', 'c'] })).toThrow(/\$replaceOne requires an object argument/);
   });
 
   test('$in non-array second operand and comparison operand count throw', () => {
