@@ -207,9 +207,10 @@ describe('aggregate extended', () => {
     // unwind with empty object spec is rejected
     expect(() => docs.aggregate([{ $unwind: {} }])).toThrow(/invalid \$unwind spec/);
 
-    // sort with non-object spec returns docs unchanged
-    const sorted = docs.aggregate([{ $sort: null }]);
-    expect(sorted.length).toBe(docs.count());
+    // sort with a non-object spec is rejected, like MongoDB (15973), and so is
+    // an empty sort spec (15976)
+    expect(() => docs.aggregate([{ $sort: null }])).toThrow(/the \$sort key specification must be an object/);
+    expect(() => docs.aggregate([{ $sort: {} }])).toThrow(/\$sort stage must have at least one sort key/);
 
     // projection exclusion mode deletes only the excluded fields; mixing an
     // exclusion with a computed value throws, like MongoDB
@@ -268,8 +269,9 @@ describe('aggregate extended', () => {
       /\$sort key ordering must be 1 \(for ascending\) or -1 \(for descending\)/,
     );
 
-    const proj = data.aggregate([{ $project: null }]);
-    expect(Array.isArray(proj)).toBe(true);
+    // A non-object $project spec is rejected, like MongoDB (15969), instead of
+    // being treated as "keep everything".
+    expect(() => data.aggregate([{ $project: null }])).toThrow(/\$project specification must be an object/);
 
     // @ts-ignore
     const lim = data.aggregate([{ $limit: 'nope' }]);

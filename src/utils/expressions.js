@@ -4,8 +4,10 @@ import { bsonCompare } from './compare.js';
 
 const MIN_OPERAND_COUNT = 2;
 const MIN_SUBSTR_ARGS = 3;
-// Bound for $range output, mirroring MongoDB's memory-limited range rejection.
-const MAX_RANGE_ELEMENTS = 100_000_000;
+// MongoDB bounds $range by memory, not element count (evaluate_math.cpp):
+// internalQueryMaxRangeBytes defaults to 100MB, and a generated array of JS
+// numbers costs 8 bytes per element.
+const MAX_RANGE_BYTES = 100 * 1024 * 1024;
 
 const rootDocument = (ctx) => {
   if (!('__vars' in ctx)) return ctx;
@@ -922,10 +924,15 @@ const handleArrayOperators = (op, expr, ctx) => {
     if (!Number.isInteger(start) || !Number.isInteger(end))
       throw new Error(`[expressions] $range requires integer start and end arguments`);
     if (!Number.isInteger(step) || step === 0) throw new Error(`[expressions] $range requires a non-zero integer step`);
-    // Cap the element count so a single expression cannot hang or OOM the
-    // process; MongoDB rejects oversized ranges instead of attempting them.
-    const elementCount = Math.ceil(Math.abs(end - start) / Math.abs(step));
-    if (elementCount > MAX_RANGE_ELEMENTS) throw new Error(`[expressions] $range result exceeds the ${MAX_RANGE_ELEMENTS} element limit`);
+    // Estimate the output size the way MongoDB does: steps that move away
+    // from end yield an empty array, never an oversized one.
+    const steps = Math.trunc((end - start) / step);
+    const length = steps >= 0 ? 1 + steps : 0;
+    const bytesNeeded = length * 8;
+    if (bytesNeeded > MAX_RANGE_BYTES)
+      throw new Error(
+        `[expressions] $range would use too much memory (${bytesNeeded} bytes) and cannot spill to disk. Memory limit: ${MAX_RANGE_BYTES} bytes`,
+      );
     const result = [];
     for (let i = start; step > 0 ? i < end : i > end; i += step) result.push(i);
     return { result };

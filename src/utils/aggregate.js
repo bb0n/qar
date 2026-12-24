@@ -258,9 +258,10 @@ const isProjectIncludeValue = (v) => v === 1 || v === true;
 const isProjectExcludeValue = (v) => v === 0 || v === false;
 
 const projectStage = (docs, spec) => {
+  // MongoDB rejects a non-object $project spec (document_source_project.cpp,
+  // 15969), instead of treating it as "keep everything".
+  if (typeOf(spec) !== 'object') throw new Error('[aggregate] $project specification must be an object');
   return docs.map((d) => {
-    if (typeOf(spec) !== 'object') return { ...d };
-
     const entries = Object.entries(spec);
     for (const [k, v] of entries) {
       const isOperatorRef = typeOf(v) === 'string' && v.startsWith('$');
@@ -383,7 +384,13 @@ const aggregate = (docs = [], pipeline = [], indexManager = null) => {
     if (key === '$match') return applyQuery(cur, spec, { indexManager: stageIndex === 0 ? indexManager : null });
     if (key === '$unwind') return unwindStage(cur, spec);
     if (key === '$group') return groupStage(cur, spec);
-    if (key === '$sort') return sortDocuments(cur, spec);
+    if (key === '$sort') {
+      // MongoDB validates the stage spec itself (document_source_sort.cpp):
+      // 15973 for a non-object spec, 15976 for a spec without sort keys.
+      if (typeOf(spec) !== 'object') throw new Error('[sort] the $sort key specification must be an object');
+      if (Object.keys(spec).length === 0) throw new Error('[sort] $sort stage must have at least one sort key');
+      return sortDocuments(cur, spec);
+    }
     if (key === '$project') return projectStage(cur, spec);
     if (key === '$limit') return limitStage(cur, spec);
     if (key === '$skip') return skipStage(cur, spec);

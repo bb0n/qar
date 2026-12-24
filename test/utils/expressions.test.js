@@ -826,7 +826,14 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $range: [0, 2, 3, 4] })).toThrow(/requires an array of 2 or 3 operands/);
     expect(() => evaluateExpression({ $range: [0] })).toThrow(/requires an array of 2 or 3 operands/);
     // An oversized range is rejected up front instead of hanging or exhausting memory.
-    expect(() => evaluateExpression({ $range: [0, 101000000] })).toThrow(/element limit/);
+    // A range that would exceed MongoDB's 100MB memory budget is rejected
+    // (internalQueryMaxRangeBytes; 8 bytes per generated JS number).
+    expect(() => evaluateExpression({ $range: [0, 101000000] })).toThrow(
+      /\$range would use too much memory \(808000008 bytes\) and cannot spill to disk/,
+    );
+    // A direction that steps away from end yields an empty array, no matter
+    // how large the numeric distance is (evaluate_math.cpp: length is 0).
+    expect(evaluateExpression({ $range: [0, 101000000, -1] })).toEqual([]);
   });
 
   test('$zip transposes input arrays', () => {
