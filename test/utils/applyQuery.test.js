@@ -160,6 +160,20 @@ describe('applyQuery', () => {
     expect(applyQuery(a, { name: { $regex: '^a' } })).toEqual([]);
   });
 
+  test.concurrent('$regex scanner covers oversized, unmatched-close and nested quantified groups', () => {
+    const docs = [{ name: 'ab' }];
+    expect(applyQuery(docs, { name: { $regex: 'a'.repeat(257) } })).toEqual([]);
+    expect(applyQuery(docs, { name: { $regex: ')' } })).toEqual([]);
+    expect(applyQuery(docs, { name: { $regex: '((a+)(b+))+' } })).toEqual([]);
+  });
+
+  test.concurrent('uses collection scan when query options or index manager are absent', () => {
+    const docs = [{ value: 1 }, { value: 2 }];
+    expect(applyQuery(docs, { value: 1 }, null)).toEqual([docs[0]]);
+    expect(applyQuery(docs, { value: 1 }, { indexManager: null })).toEqual([docs[0]]);
+    expect(applyQuery(docs, { value: 1 }, { indexManager: {} })).toEqual([docs[0]]);
+  });
+
   test.concurrent('unknown nested operator throws', () => {
     const a = [{ x: 1 }];
     expect(() => applyQuery(a, { x: { $unknown: 1 } })).toThrow(/unknown query operator/);
