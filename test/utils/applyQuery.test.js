@@ -146,6 +146,13 @@ describe('applyQuery', () => {
     expect(applyQuery(a, { v: { $nin: 'y' } })).toEqual([]);
   });
 
+  test.concurrent('$regex rejects common catastrophic-backtracking patterns and oversized inputs', () => {
+    const docs = [{ name: 'aaaaaaaaaaaaaaaaaaaaaaaa!' }];
+    expect(applyQuery(docs, { name: { $regex: '^(a+)+$' } })).toEqual([]);
+    expect(applyQuery(docs, { name: { $regex: '^(a|aa)+$' } })).toEqual([]);
+    expect(applyQuery([{ name: 'a'.repeat(1025) }], { name: { $regex: '^a+$' } })).toEqual([]);
+  });
+
   test.concurrent('$regex with non-string value does not throw and returns no match', () => {
     const a = [{ name: undefined }];
     expect(() => applyQuery(a, { name: { $regex: '^a' } })).not.toThrow();
@@ -616,4 +623,25 @@ describe('applyQuery', () => {
   test.concurrent('matches throws on unknown operator', () => {
     expect(() => matches({ x: 1 }, { $unknown: 1 })).toThrow(/unknown query operator/);
   });
+
+  test.concurrent('$regex complexity guard ignores escaped quantifiers and character classes', () => {
+    const docs = [{ name: 'a+a+' }, { name: 'abc' }];
+    expect(applyQuery(docs, { name: { $regex: '^(a\\+)+$' } })).toEqual([docs[0]]);
+
+    const classDocs = [{ name: 'abc' }, { name: '123' }];
+    expect(applyQuery(classDocs, { name: { $regex: '^([a-z+])+$' } })).toEqual([classDocs[0]]);
+  });
+
+  test.concurrent('$regex complexity guard detects nested quantified groups and quantified alternation', () => {
+    const docs = [{ name: 'aaaa' }];
+    expect(applyQuery(docs, { name: { $regex: '^((a+))+$' } })).toEqual([]);
+    expect(applyQuery(docs, { name: { $regex: '^(a|aa)+$' } })).toEqual([]);
+  });
+
+  test.concurrent('$regex complexity guard handles lookaround group prefixes', () => {
+    const docs = [{ name: 'aaa' }];
+    expect(applyQuery(docs, { name: { $regex: '^(?=a)a+$' } })).toEqual([docs[0]]);
+    expect(applyQuery(docs, { name: { $regex: '^a(?<=a)a+$' } })).toEqual([docs[0]]);
+  });
+
 });

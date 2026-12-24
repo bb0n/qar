@@ -16,6 +16,85 @@ const assertKnownQueryKeys = (query) => {
   }
 };
 
+const isQuantifierAt = (pattern, index) => {
+  const char = pattern[index];
+  if (char === '*' || char === '+' || char === '?') return 1;
+  if (char !== '{') return 0;
+  const match = pattern.slice(index).match(/^\{\d+(?:,\d*)?\}/);
+  return match ? match[0].length : 0;
+};
+
+const getGroupPrefixLength = (pattern, index) => {
+  if (
+    pattern.startsWith('(?:', index) ||
+    pattern.startsWith('(?=', index) ||
+    pattern.startsWith('(?!', index)
+  ) {
+    return 2;
+  }
+  if (pattern.startsWith('(?<=', index) || pattern.startsWith('(?<!', index)) return 3;
+  return 0;
+};
+
+const isUnsafeGroup = (group, quantifierLength) =>
+  quantifierLength > 0 && (group.hasQuantifier || group.hasAlternation);
+
+const isPotentiallyUnsafeRegex = (pattern) => {
+  if (pattern.length > 256) return true;
+
+  const groups = [];
+  let inCharacterClass = false;
+
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i];
+
+    if (char === '\\') {
+      i++;
+      continue;
+    }
+
+    if (inCharacterClass) {
+      if (char === ']') inCharacterClass = false;
+      continue;
+    }
+
+    if (char === '[') {
+      inCharacterClass = true;
+      continue;
+    }
+
+    if (char === '(') {
+      groups.push({ hasQuantifier: false, hasAlternation: false });
+      i += getGroupPrefixLength(pattern, i);
+      continue;
+    }
+
+    if (char === '|') {
+      if (groups.length) groups[groups.length - 1].hasAlternation = true;
+      continue;
+    }
+
+    if (char === ')') {
+      const group = groups.pop();
+      if (!group) continue;
+      const quantifierLength = isQuantifierAt(pattern, i + 1);
+      if (isUnsafeGroup(group, quantifierLength)) return true;
+      if (groups.length) {
+        const parent = groups[groups.length - 1];
+        parent.hasQuantifier ||= group.hasQuantifier || quantifierLength > 0;
+        parent.hasAlternation ||= group.hasAlternation;
+      }
+      continue;
+    }
+
+    const quantifierLength = isQuantifierAt(pattern, i);
+    if (quantifierLength && groups.length) groups[groups.length - 1].hasQuantifier = true;
+    if (quantifierLength > 1) i += quantifierLength - 1;
+  }
+
+  return false;
+};
+
 const operators = Object.freeze({
   $eq: (value, expected) => deepEqual(value, expected),
 
@@ -94,9 +173,9 @@ const operators = Object.freeze({
   },
 
   $regex: (value, pattern, opts) => {
-    if (typeOf(pattern) !== 'string') return false;
+    if (typeOf(pattern) !== 'string' || isPotentiallyUnsafeRegex(pattern)) return false;
     if (opts !== undefined && (typeOf(opts) !== 'string' || !/^[gimsuy]*$/.test(opts))) return false;
-    if (String(value).length > 10000) return false;
+    if (String(value).length > 1024) return false;
     try {
       return new RegExp(pattern, opts || '').test(String(value));
     } catch (e) {
