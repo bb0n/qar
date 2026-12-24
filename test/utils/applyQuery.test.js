@@ -1,4 +1,5 @@
 import { applyQuery, matches } from '../../src/utils/applyQuery.js';
+import { IndexManager } from '../../src/utils/indexManager.js';
 
 describe('applyQuery', () => {
   // Normal cases
@@ -333,6 +334,21 @@ describe('applyQuery', () => {
     expect(applyQuery(a1, { arr: { $elemMatch: { x: 1 } } })).toEqual([]);
     const a2 = [{ arr: [1, 2] }];
     expect(applyQuery(a2, { arr: { $elemMatch: { x: 1 } } })).toEqual([]);
+  });
+
+
+  test.concurrent('validates nested operators before an empty index result can short-circuit matching', () => {
+    const docs = [{ category: 'books', comments: [{ likes: 5 }] }];
+    const indexManager = new IndexManager(docs);
+    indexManager.createIndex({ category: 1 });
+
+    expect(() =>
+      applyQuery(
+        docs,
+        { category: 'missing', comments: { $elemMatch: { likes: { $unknown: 1 } } } },
+        { indexManager },
+      ),
+    ).toThrow(/unknown query operator/);
   });
 
   test.concurrent('unknown top-level operator throws', () => {

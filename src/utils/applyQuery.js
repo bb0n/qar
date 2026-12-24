@@ -184,18 +184,47 @@ const operators = Object.freeze({
   },
 });
 
+const assertKnownConditionKeys = (condition) => {
+  if (typeOf(condition) !== 'object' || condition === null) return;
+
+  for (const key of Object.keys(condition)) {
+    if (key.startsWith('$') && key !== '$options' && !Object.prototype.hasOwnProperty.call(operators, key)) {
+      throwError('[applyQuery] unknown query operator:', key);
+    }
+
+    if (key === '$elemMatch' && typeOf(condition[key]) === 'object' && condition[key] !== null) {
+      for (const nestedCondition of Object.values(condition[key])) {
+        assertKnownConditionKeys(nestedCondition);
+      }
+    }
+  }
+};
+
+const assertKnownQueryConditions = (query) => {
+  if (typeOf(query) !== 'object' || query === null) return;
+
+  assertKnownQueryKeys(query);
+
+  for (const key of Object.keys(query)) {
+    const condition = query[key];
+
+    if (key === '$and' || key === '$or' || key === '$nor') {
+      if (typeOf(condition) === 'array') condition.forEach(assertKnownQueryConditions);
+    } else if (key === '$not') {
+      if (typeOf(condition) === 'object' && condition !== null) assertKnownQueryConditions(condition);
+    } else if (!queryOperators.includes(key)) {
+      assertKnownConditionKeys(condition);
+    }
+  }
+};
+
 const evaluateCondition = (value, condition) => {
   if (typeOf(condition) !== 'object' || condition == null) {
     return value === condition;
   }
 
+  assertKnownConditionKeys(condition);
   const keys = Object.keys(condition);
-  for (const key of keys) {
-    if (key.startsWith('$') && key !== '$options' && !Object.prototype.hasOwnProperty.call(operators, key)) {
-      throwError('[applyQuery] unknown query operator:', key);
-    }
-  }
-
   const operatorKeys = keys.filter((k) => Object.prototype.hasOwnProperty.call(operators, k));
 
   if (operatorKeys.length === 0) {
@@ -281,6 +310,8 @@ const applyQuery = (collection = [], query, options = {}) => {
   if (query.$not !== undefined && typeOf(query.$not) !== 'object') {
     throwError('[applyQuery] $not should be an object, ignoring as combinator:', query.$not);
   }
+
+  assertKnownQueryConditions(query);
 
   const candidates = options?.indexManager?.getCandidates?.(query);
   if (candidates !== null && candidates !== undefined) {
