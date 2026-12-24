@@ -182,17 +182,37 @@ export type GroupStage = {
 
 /**
  * Options for the $unwind stage in an aggregation pipeline.
- * The path identifies the field to unwind, and preserveNullAndEmptyArrays keeps
- * documents whose target field is missing, null, non-array, or an empty array,
- * setting the unwound field to null when preserved.
+ * Exactly one path alias (path, $path or field) is required — the runtime throws
+ * `invalid $unwind spec: path` without one, like MongoDB.
+ * preserveNullAndEmptyArrays keeps documents whose target field is missing, null,
+ * non-array, or an empty array, setting the unwound field to null when preserved.
  */
-export type UnwindOptions = {
-  /** The field path to unwind, with or without a leading '$'. */
-  path?: string;
-  /** Alternative alias for 'path' supported by the runtime. */
-  $path?: string;
-  /** Alternative alias for 'path' supported by the runtime. */
-  field?: string;
+export type UnwindOptions = (
+  | {
+      /** The field path to unwind, with or without a leading '$'. */
+      path: string;
+      /** Not accepted together with another path alias. */
+      $path?: never;
+      /** Not accepted together with another path alias. */
+      field?: never;
+    }
+  | {
+      /** Alternative alias for 'path' supported by the runtime. */
+      $path: string;
+      /** Not accepted together with another path alias. */
+      path?: never;
+      /** Not accepted together with another path alias. */
+      field?: never;
+    }
+  | {
+      /** Alternative alias for 'path' supported by the runtime. */
+      field: string;
+      /** Not accepted together with another path alias. */
+      path?: never;
+      /** Not accepted together with another path alias. */
+      $path?: never;
+    }
+) & {
   /** Preserve documents without values to unwind and normalize the unwound field to null. */
   preserveNullAndEmptyArrays?: boolean;
 };
