@@ -241,6 +241,14 @@ describe('expressions extensions', () => {
     expect(evaluateExpression({ $switch: {} })).toBeNull();
   });
 
+  test('object-form $cond and $switch resolve field-reference operands', () => {
+    const doc = { enabled: true, value: 'yes', fallback: 'no', tier: 'gold', goldLabel: 'premium' };
+    expect(evaluateExpression({ $cond: { if: '$enabled', then: '$value', else: '$fallback' } }, doc)).toBe('yes');
+    expect(evaluateExpression({ $switch: { branches: [{ case: { $eq: ['$tier', 'gold'] }, then: '$goldLabel' }], default: '$fallback' } }, doc)).toBe('premium');
+    const disabled = { ...doc, enabled: false };
+    expect(evaluateExpression({ $cond: { if: '$enabled', then: '$value', else: '$fallback' } }, disabled)).toBe('no');
+  });
+
   test('evaluateExpression top-level array maps each item', () => {
     expect(evaluateExpression([null, { $add: [1, 2] }, { $eq: [1, 1] }])).toEqual([null, 3, true]);
   });
