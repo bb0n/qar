@@ -18,13 +18,35 @@ MongoDB-style queries for plain JavaScript arrays. Simple, lightweight, and perf
 
 ## Table of Contents
 
-[[Why&nbsp;Qar?](#why-qar)] [[Use&nbsp;Cases](#use-cases)] [[Installation](#installation)] [[Quick&nbsp;Start](#quick-start)] [[API&nbsp;Reference](#api-reference)] [[Query&nbsp;Operators](#query-operators)] [[Nested&nbsp;Properties](#nested-properties)] [[Field&nbsp;Projection](#field-projection)] [[Aggregation&nbsp;Pipeline](#aggregation-pipeline)] [[Index&nbsp;Management&nbsp;(Large&nbsp;Datasets)](#index-management-large-datasets)] [[$skip&nbsp;Stage](#skip-stage)] [[$lookup&nbsp;Stage&nbsp;(Join)](#lookup-stage-join)] [[Examples](#examples)] [[Advanced&nbsp;Examples](#advanced-examples)] [[Why&nbsp;Qar&nbsp;over&nbsp;alternatives?](#why-qar-over-alternatives)] [[TypeScript](#typescript)] [[Browser&nbsp;Support](#browser-support)] [[Guidelines](#guidelines)] [[License](#license)]
+**General**
+
+[Why&nbsp;Qar?](#why-qar) ▪ [Use&nbsp;Cases](#use-cases) ▪ [Installation](#installation) ▪ [Quick&nbsp;Start](#quick-start)
+
+**API Reference**
+
+[API&nbsp;Reference](#api-reference) ▪ [Query&nbsp;Operators](#query-operators) ▪ [Nested&nbsp;Properties](#nested-properties) ▪ [Field&nbsp;Projection](#field-projection)
+
+**Aggregation & Indexes**
+
+[Aggregation&nbsp;Pipeline](#aggregation-pipeline) ▪ [Index&nbsp;Management&nbsp;(Large&nbsp;Datasets)](#index-management-large-datasets) ▪ [$skip&nbsp;Stage](#skip-stage) ▪ [$lookup&nbsp;Stage&nbsp;(Join)](#lookup-stage-join)
+
+**Examples**
+
+[Examples](#examples) ▪ [Advanced&nbsp;Examples](#advanced-examples) ▪ [Why&nbsp;Qar&nbsp;over&nbsp;alternatives?](#why-qar-over-alternatives)
+
+**Other**
+
+[TypeScript](#typescript) ▪ [Browser&nbsp;Support](#browser-support) ▪ [Guidelines](#guidelines) ▪ [License](#license)
+
+---
 
 ## Sponsoring
 
 If you find this project useful, please consider sponsoring me by:
 
-[[Donate&nbsp;via&nbsp;GitHub](https://github.com/sponsors/toviszsolt)] [[Donate&nbsp;via&nbsp;PayPal](https://www.paypal.com/paypalme/toviszsolt)] [[Give&nbsp;the&nbsp;repo&nbsp;a&nbsp;Star](https://github.com/toviszsolt/qar)] [[Follow&nbsp;me&nbsp;on&nbsp;GitHub](https://github.com/toviszsolt)] [[Share&nbsp;the&nbsp;project&nbsp;on&nbsp;X](https://twitter.com/intent/tweet?text=Check%20out%20Qar%20-%20MongoDB-style%20queries%20for%20plain%20JavaScript%20arrays!%20Perfect%20for%20JS%20apps%20and%20static%20sites.%20https://github.com/toviszsolt/qar)]
+[Donate&nbsp;via&nbsp;GitHub](https://github.com/sponsors/toviszsolt) ▪ [Donate&nbsp;via&nbsp;PayPal](https://www.paypal.com/paypalme/toviszsolt)
+
+[Give&nbsp;the&nbsp;repo&nbsp;a&nbsp;Star](https://github.com/toviszsolt/qar) ▪ [Follow&nbsp;me&nbsp;on&nbsp;GitHub](https://github.com/toviszsolt) ▪ [Share&nbsp;the&nbsp;project&nbsp;on&nbsp;X](https://twitter.com/intent/tweet?text=Check%20out%20Qar%20-%20MongoDB-style%20queries%20for%20plain%20JavaScript%20arrays!%20Perfect%20for%20JS%20apps%20and%20static%20sites.%20https://github.com/toviszsolt/qar)
 
 </div>
 
@@ -136,28 +158,21 @@ Creates a new Qar instance with your array of objects.
 
 #### Index management
 
-`createIndex(keys, options?)` creates a single-field or compound index and returns its name. Supported options are `name`, `unique`, `sparse`, and `partialFilterExpression`. `getIndexes()` lists index descriptions, `dropIndex(nameOrKey)` removes one index, and `dropIndexes()` removes all indexes. Indexes are selected automatically for supported equality-prefix queries and range predicates on the next indexed field. Compound key order is significant: a query must constrain the leftmost indexed field before later fields can be used.
+Indexes are maintained per `Qar` instance: you create them explicitly, the query planner selects a usable index automatically, and Qar's matcher still evaluates the complete query.
 
-Compound indexes preserve the order of the key specification. For example:
+- **`createIndex(keys, options?)`** — creates a single-field or compound index and returns its name. Options: `name`, `unique`, `sparse`, `partialFilterExpression`.
+- **`getIndexes()`** — lists index descriptions.
+- **`dropIndex(nameOrKey)`** — removes one index by name or key pattern.
+- **`dropIndexes()`** — removes all indexes.
 
 ```javascript
 users.createIndex({ tenantId: 1, status: 1, age: -1 });
 
-// Uses the leftmost prefix:
-users.find({ tenantId: 'tenant-a' }).toArray();
-
-// Uses the equality prefix followed by a range scan:
-users.find({
-  tenantId: 'tenant-a',
-  status: 'active',
-  age: { $gte: 18, $lt: 30 },
-}).toArray();
+users.getIndexes();
+users.dropIndex('tenantId_1_status_1_age_-1');
 ```
 
-A query on `status` alone cannot use this index because it skips the leftmost `tenantId` field. Index scans only select candidate documents; Qar's matcher rechecks the complete query. Indexes do not currently accelerate sorting. As with other indexes, rebuild or drop an index after externally changing indexed source data.
-
-A non-sparse unique index validates that no two current documents contain the same complete index key. A missing field and an explicit `null` share the same index key. As Qar reads the caller-owned array directly and does not intercept external mutations, uniqueness is checked only when the index is created; recreate the index after changing the source data. Array-valued index fields are expanded into distinct element keys while retaining a whole-array key for direct equality. `$in` uses a union of matching element keys and `$all` uses their intersection. The final Qar matcher rechecks candidates, so direct scalar equality against an array still does not match an array element. `$nin` and range predicates on any index containing array values use a scan fallback. A compound multikey index rejects a document with arrays in more than one indexed field. A sparse index omits documents where every indexed field path is missing; explicit `undefined` and `null` values are still present values and remain indexed. For a compound sparse index, a document is included when at least one indexed path exists; absent components are represented as `null` in the compound key. A sparse unique index applies its duplicate check only to included documents. A partial index stores only documents matching `partialFilterExpression`. Qar currently supports a conservative flat set of field predicates in this option, and uses the index only when the query contains conditions that exactly prove the same filter. Stronger-but-not-identical predicates, logical filter expressions, and combinations with `sparse` fall back to a normal scan or are rejected at index creation. A partial unique index checks uniqueness only among documents matching its filter.
-
+Compound key order, index options, planner behavior and maintenance rules are detailed in [Index Management (Large Datasets)](#index-management-large-datasets).
 
 ### Methods
 
@@ -1028,4 +1043,4 @@ MIT License © 2026 [Zsolt Tövis](https://github.com/toviszsolt)
 
 If you find this project useful, please consider sponsoring me by: [Donate&nbsp;via&nbsp;GitHub](https://github.com/sponsors/toviszsolt) / [Donate&nbsp;via&nbsp;PayPal](https://www.paypal.com/paypalme/toviszsolt) / [Give&nbsp;the&nbsp;repo&nbsp;a&nbsp;Star](https://github.com/toviszsolt/qar) / [Follow&nbsp;me&nbsp;on&nbsp;GitHub](https://github.com/toviszsolt) / [Share&nbsp;the&nbsp;project&nbsp;on&nbsp;X](https://twitter.com/intent/tweet?text=Check%20out%20Qar%20-%20MongoDB-style%20queries%20for%20plain%20JavaScript%20arrays!%20Perfect%20for%20JS%20apps%20and%20static%20sites.%20https://github.com/toviszsolt/qar)
 
-Made with ❤️ for developers who love clean APIs and don't need a database for everything
+Made with ❤️ for developers who love clean APIs and don't need a heavy library with tons of dependencies.
