@@ -285,6 +285,8 @@ users.find({}).sort({ age: -1 }).toArray();
 
 // Multiple fields
 users.find({}).sort({ role: 1, age: -1 }).toArray();
+// Mixed types sort by the MongoDB BSON type order:
+// null/missing < numbers < strings < objects < arrays < booleans < dates
 ```
 
 #### `skip(n)`
@@ -504,6 +506,7 @@ products.aggregate([
 
 - **Missing fields resolve to `null`** — `'$missingField'` evaluates as `null` and comparison operators handle it consistently with MongoDB (`$eq`/`$ne` compare missing as `null`).
 - **`null` propagates through arithmetic** — any `null`/missing operand in `$add`, `$subtract`, `$multiply`, `$divide` or `$mod` makes the result `null`, and non-numeric operands throw, matching MongoDB.
+- **Comparisons use the BSON type order** — `$lt`/`$lte`/`$gt`/`$gte`/`$in` order values as `null < numbers < strings < objects < arrays < booleans < dates`, so `{ $expr: { $lt: ['$price', 'abc'] } }` is `true` (numbers sort before strings), exactly like MongoDB.
 - **Strict conversions** — `$toDate` accepts only ISO-formatted (`YYYY-MM-DD…`) strings, `$toInt` enforces the 32-bit range, `$toLong` the safe-integer range; invalid input throws instead of silently coercing.
 - **Scoping inside `$filter`/`$map`/`$reduce`** — a bare `$field` refers to the **outer document**; the current element is available as `$$this` (or the custom `as` name), the accumulator as `$$value`, and `$$ROOT` works everywhere:
 
@@ -549,7 +552,8 @@ collection.find({ 'address.city': 'New York' }).toArray();
 - **Deep copies:** `find().toArray()`, `findOne`, `aggregate`, `distinct` and `toArray` return fresh data. Mutating a returned result never changes the caller-owned source array.
 - **Strict validation:** unknown query, field and expression operators, unknown pipeline stages and invalid `$unwind`/`$lookup` specs throw an error, so typos fail fast instead of returning empty results. Invalid `$expr` operand shapes (for example a non-array `$eq` value) throw a parse-style error, matching MongoDB. Invalid query operator operands (for example a non-array `$in` value) evaluate to no match.
 - **Object equality:** embedded object conditions ignore key order and compare `undefined` values precisely.
-- **Expression equality:** `$eq`/`$ne` compare a missing field as `null` and treat `NaN` as equal to itself.
+- **Expression equality:** `$eq`/`$ne` compare a missing field as `null` and treat `NaN` as equal to itself. Embedded objects compare key-order-insensitively — MongoDB's aggregation `$eq` is key-order-sensitive, but Qar deliberately keeps this consistent with the query matcher above.
+- **BSON type ordering:** comparisons (`$lt`/`$lte`/`$gt`/`$gte`/`$in`), `sort()` and `$group` `$min`/`$max` use MongoDB's canonical type order — `null < numbers < strings < objects < arrays < booleans < dates` — so mixed-type comparisons return the same result as MongoDB, and sorting mixed types is deterministic.
 - **Expression date arithmetic:** `$add`/`$subtract` support `date ± number` → date and `date − date` → milliseconds, like MongoDB.
 - **Grouping and join keys:** `$group` `_id` values and `$lookup` field values are matched by type and structure, not by string coercion. `1` and `"1"` stay separate, embedded objects ignore key order and arrays compare element by element. Only plain data is supported as a key: `RegExp`, `Map`, `Set`, `BigInt`, functions and symbols throw an error.
 - **Numeric accumulators:** `$sum` and `$avg` count only actual numbers. `null`, strings (including numeric strings), booleans and `NaN` are ignored; `$avg` returns `null` when a group has no numeric values.
@@ -1035,7 +1039,7 @@ const categories = posts.aggregate([
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
 | Expression operators  | ✅ 55   | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
-| Bundle size (gzipped) | ✅ ~10KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
+| Bundle size (gzipped) | ✅ ~11KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 
 Bundle sizes are measured the same way for every library: a full, minified ESM bundle built with esbuild and gzipped at level 9. For mingo this includes its complete default operator context; tree-shaking a custom context can reduce it.
 
