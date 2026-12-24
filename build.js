@@ -1,5 +1,6 @@
 import esbuild from 'esbuild';
 import fs, { readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { gzipSync } from 'node:zlib';
 import path from 'path/posix';
 
 const pathSrc = 'src';
@@ -14,6 +15,26 @@ const cleanBuild = () => {
 
   fs.mkdirSync(pathOutput);
   console.log(`[Build] Clean directory: ${path.sep}${pathOutput}`);
+};
+
+const printBundleSize = () => {
+  const bundlePath = path.join(pathOutput, 'qar.js');
+  const content = readFileSync(bundlePath);
+  const gzipSize = gzipSync(content, { level: 9 }).byteLength;
+
+  const formatSize = (bytes) => `${(bytes / 1024).toFixed(2)} KiB`;
+
+  console.log(`[Build] Bundle size: ${path.sep}${bundlePath}`);
+  console.log(`[Build] Raw: ${formatSize(content.byteLength)} | Gzip: ${formatSize(gzipSize)}`);
+};
+
+const bundleSizePlugin = {
+  name: 'bundle-size',
+  setup(build) {
+    build.onEnd((result) => {
+      if (result.errors.length === 0) printBundleSize();
+    });
+  },
 };
 
 const runBuild = async (config) => {
@@ -68,16 +89,15 @@ try {
       format: format,
       platform: 'node',
       legalComments: 'none',
+      plugins: withWatch && format === 'esm' ? [bundleSizePlugin] : [],
+      // Expose the ESM default as the CommonJS module itself.
       ...(format === 'cjs'
-        ? {
-            // Expose the ESM default as the CommonJS module itself.
-            footer: {
-              js: 'module.exports = module.exports.default;\nmodule.exports.default = module.exports;',
-            },
-          }
+        ? { footer: { js: 'module.exports = module.exports.default;\nmodule.exports.default = module.exports;' } }
         : {}),
     });
   }
+
+  if (!withWatch) printBundleSize();
 } catch (err) {
   console.error('[Build] Failed:', err);
   process.exit(1);
