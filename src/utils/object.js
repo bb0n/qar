@@ -68,13 +68,38 @@ const setByPath = (obj, path, value, strict = false) => {
   cur[last] = value;
 };
 
+// MongoDB sorts an array field by its smallest element on ascending sorts and
+// its largest element on descending sorts, and places an empty array before
+// null/missing. The sentinel lets the empty array outrank every value in the
+// comparator; the direction multiplier then reverses it on descending sorts.
+const EMPTY_ARRAY_SORT = Symbol('qar:empty-array-sort');
+
+const arraySortValue = (value, dir) => {
+  if (typeOf(value) !== 'array') return value;
+  if (value.length === 0) return EMPTY_ARRAY_SORT;
+  let best = value[0];
+  for (let i = 1; i < value.length; i++) {
+    const cmp = bsonCompare(value[i], best);
+    if (dir === -1 ? cmp > 0 : cmp < 0) best = value[i];
+  }
+  return best;
+};
+
+const sortValueCompare = (a, b) => {
+  if (a === EMPTY_ARRAY_SORT || b === EMPTY_ARRAY_SORT) {
+    if (a === EMPTY_ARRAY_SORT && b === EMPTY_ARRAY_SORT) return 0;
+    return a === EMPTY_ARRAY_SORT ? -1 : 1;
+  }
+  return bsonCompare(a, b);
+};
+
 const sortDocuments = (docs, spec) => {
   if (!spec || typeOf(spec) !== 'object' || typeOf(docs) !== 'array') return docs;
   const keys = Object.keys(spec);
   return docs.slice().sort((a, b) => {
     for (const k of keys) {
       const dir = spec[k] === -1 ? -1 : 1;
-      const cmp = bsonCompare(objValueResolve(a, k), objValueResolve(b, k));
+      const cmp = sortValueCompare(arraySortValue(objValueResolve(a, k), dir), arraySortValue(objValueResolve(b, k), dir));
       if (cmp !== 0) return cmp * dir;
     }
     return 0;

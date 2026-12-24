@@ -758,11 +758,11 @@ describe('aggregate extended', () => {
     );
   });
 
-  test('aggregate $project nested object spec includes whole nested object', () => {
+  test('aggregate $project nested object spec is equivalent to the dotted form', () => {
     const docs = [{ id: 1, addr: { city: 'NY', zip: 10001, country: 'US' } }];
-    // projectCollection include mode treats a nested object spec as inclusion of the whole field
+    // SERVER-6468: nested inclusion projects only the named subfields.
     const res = projectCollection(docs, { addr: { city: 1 } });
-    expect(res).toEqual([{ id: 1, addr: { city: 'NY', zip: 10001, country: 'US' } }]);
+    expect(res).toEqual([{ addr: { city: 'NY' } }]);
   });
   test('$unwind treats non-null scalar values as a single element', () => {
     const docs = [{ _id: 1, value: 'scalar' }, { _id: 2, value: 7 }, { _id: 3, value: null }, { _id: 4 }];
