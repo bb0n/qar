@@ -505,6 +505,32 @@ users.find({
 users.find({ $expr: { $eq: [{ $type: '$expiredAt' }, 'date'] } });
 ```
 
+#### Documents
+
+`$literal`, `$mergeObjects`, `$objectToArray`, `$getField`, `$setField`, `$unsetField`
+
+```javascript
+// Merge sub-documents into one
+movies.aggregate([
+  { $project: { title: 1, ratings: { $mergeObjects: ['$imdb', '$tomatoes'] } } },
+]);
+
+// Turn a dynamic document into [{ k, v }, ...] pairs
+inventory.aggregate([
+  { $project: { item: 1, warehouses: { $objectToArray: '$instock' } } },
+]);
+
+// Read and write fields whose names contain dots or dollar signs
+inventory.find({
+  $expr: { $gt: [{ $getField: 'price.usd' }, 200] },
+});
+
+inventory.aggregate([
+  { $project: { doc: { $setField: { field: 'price.usd', input: '$$ROOT', value: '$price' } } } },
+  { $project: { doc: { $unsetField: { field: 'price', input: '$doc' } } } },
+]);
+```
+
 #### Variables
 
 Inside `$expr` you can use MongoDB's system variables and define your own with `$let`. Dotted access works on all of them (`$$item.price`, `$$ROOT.user.name`).
@@ -1087,7 +1113,7 @@ const categories = posts.aggregate([
 | Chainable API         | ✅      | ⚠️ Limited | ❌      | ✅       |
 | Aggregation pipeline  | ✅      | ✅         | ❌      | ❌       |
 | Field projection      | ✅      | ✅         | ❌      | ❌       |
-| Expression operators  | ✅ 88   | ✅         | ❌      | ❌       |
+| Expression operators  | ✅ 94   | ✅         | ❌      | ❌       |
 | Zero dependencies     | ✅      | ✅         | ✅      | ❌       |
 | Bundle size (gzipped) | ✅ ~14KB | ❌ ~33KB   | ✅ ~3KB | ❌ ~26KB |
 

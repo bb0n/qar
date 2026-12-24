@@ -878,6 +878,61 @@ const handleDateOperators = (op, expr, ctx) => {
   }
 };
 
+const handleTypeExtras = (op, expr, ctx) => {
+  if (op === '$literal') return { result: expr[op] };
+
+  if (op === '$mergeObjects') {
+    const value = evaluateOperand(expr[op], ctx);
+    const docs = typeOf(value) === 'array' ? value : [value];
+    const out = {};
+    for (const doc of docs) {
+      if (doc == null) continue;
+      if (typeOf(doc) !== 'object') throw new Error(`[expressions] $mergeObjects requires document inputs`);
+      Object.assign(out, doc);
+    }
+    return { result: out };
+  }
+
+  if (op === '$objectToArray') {
+    const value = evaluateOperand(expr[op], ctx);
+    if (value == null) return { result: null };
+    if (typeOf(value) !== 'object') throw new Error(`[expressions] $objectToArray requires a document argument`);
+    return { result: Object.entries(value).map(([k, v]) => ({ k, v })) };
+  }
+
+  if (op === '$getField' || op === '$setField' || op === '$unsetField') {
+    let spec = expr[op];
+    // Shorthand form: { $getField: <string> } reads from $$CURRENT.
+    if (op === '$getField' && typeOf(spec) !== 'object') spec = { field: spec };
+    if (typeOf(spec) !== 'object') throw new Error(`[expressions] ${op} requires an object argument`);
+    if (spec.field === undefined) throw new Error(`[expressions] ${op} requires a field`);
+    const field = evaluateOperand(spec.field, ctx);
+    if (typeOf(field) !== 'string') throw new Error(`[expressions] ${op} requires field to be a string`);
+    const hasInput = spec.input !== undefined;
+    if (op === '$setField' || op === '$unsetField') {
+      if (!hasInput) throw new Error(`[expressions] ${op} requires an input`);
+      const input = evaluateOperand(spec.input, ctx);
+      if (input == null) return { result: null };
+      if (typeOf(input) !== 'object') throw new Error(`[expressions] ${op} requires input to be a document`);
+      if (op === '$unsetField') return { result: withoutField(input, field) };
+      if (!('value' in spec)) throw new Error(`[expressions] $setField requires a value`);
+      const value = evaluateOperand(spec.value, ctx);
+      if (value === undefined) return { result: withoutField(input, field) };
+      return { result: { ...input, [field]: value } };
+    }
+    const input = hasInput ? evaluateOperand(spec.input, ctx) : typeOf(ctx) === 'object' ? rootDocument(ctx) : undefined;
+    if (input == null) return { result: null };
+    if (typeOf(input) !== 'object') throw new Error(`[expressions] ${op} requires input to be a document`);
+    return { result: field in input ? input[field] : undefined };
+  }
+};
+
+const withoutField = (input, field) => {
+  const out = { ...input };
+  delete out[field];
+  return out;
+};
+
 const handleConditional = (op, expr, ctx) => {
   if (op === '$cond') {
     const args = expr[op];
@@ -1092,6 +1147,7 @@ const evaluateExpression = (expr, ctx) => {
     handleStringOperators,
     handleArrayOperators,
     handleDateOperators,
+    handleTypeExtras,
     handleConditional,
     handleTypeConversion,
     handleStringHelpers,

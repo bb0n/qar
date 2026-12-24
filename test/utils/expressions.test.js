@@ -1015,6 +1015,73 @@ describe('expressions extensions', () => {
     expect(() => evaluateExpression({ $dateFromString: ['x'] })).toThrow(/\$dateFromString requires an object argument/);
   });
 
+  test('$literal returns its value without evaluation', () => {
+    expect(evaluateExpression({ $literal: '$price' })).toBe('$price');
+    expect(evaluateExpression({ $literal: { $add: [1, 2] } })).toEqual({ $add: [1, 2] });
+    expect(evaluateExpression({ $literal: 5 })).toBe(5);
+  });
+
+  test('$mergeObjects merges documents and skips nullish inputs', () => {
+    expect(evaluateExpression({ $mergeObjects: [{ a: 1 }, null] })).toEqual({ a: 1 });
+    expect(evaluateExpression({ $mergeObjects: [null, null] })).toEqual({});
+    expect(evaluateExpression({ $mergeObjects: [{ a: 1 }, { a: 2, b: 2 }, { a: 3, c: 3 }] })).toEqual({ a: 3, b: 2, c: 3 });
+    expect(evaluateExpression({ $mergeObjects: '$blogPosts' }, { blogPosts: [{ a: 1 }, { b: 2 }] })).toEqual({ a: 1, b: 2 });
+    expect(evaluateExpression({ $mergeObjects: [] })).toEqual({});
+    expect(() => evaluateExpression({ $mergeObjects: [{ a: 1 }, 5] })).toThrow(/\$mergeObjects requires document inputs/);
+  });
+
+  test('$objectToArray converts top-level fields to k/v pairs', () => {
+    expect(evaluateExpression({ $objectToArray: { item: 'foo', qty: 25 } })).toEqual([
+      { k: 'item', v: 'foo' },
+      { k: 'qty', v: 25 },
+    ]);
+    expect(evaluateExpression({ $objectToArray: { size: { len: 25 } } })).toEqual([{ k: 'size', v: { len: 25 } }]);
+    expect(evaluateExpression({ $objectToArray: null })).toBeNull();
+    expect(evaluateExpression({ $objectToArray: '$missing' })).toBeNull();
+    expect(() => evaluateExpression({ $objectToArray: [] })).toThrow(/\$objectToArray requires a document argument/);
+    expect(() => evaluateExpression({ $objectToArray: 5 })).toThrow(/\$objectToArray requires a document argument/);
+  });
+
+  test('$getField reads a field from $$CURRENT or an input document', () => {
+    expect(evaluateExpression({ $getField: 'price.usd' }, { 'price.usd': 45.99 })).toBe(45.99);
+    expect(evaluateExpression({ $getField: 'nope' }, { a: 1 })).toBeUndefined();
+    expect(evaluateExpression({ $getField: { field: 'a', input: null } })).toBeNull();
+    expect(evaluateExpression({ $getField: { field: 'a', input: '$missing' } })).toBeNull();
+    expect(evaluateExpression({ $getField: { field: { $literal: '$price' } } }, { $price: 10 })).toBe(10);
+    expect(evaluateExpression({ $getField: { field: '$key', input: { b: 1 } } }, { key: 'b' })).toBe(1);
+    expect(() => evaluateExpression({ $getField: { field: 5, input: {} } })).toThrow(/\$getField requires field to be a string/);
+    expect(() => evaluateExpression({ $getField: { field: 'a', input: 5 } })).toThrow(/\$getField requires input to be a document/);
+    expect(() => evaluateExpression({ $getField: { input: {} } })).toThrow(/\$getField requires a field/);
+    expect(() => evaluateExpression({ $getField: 5 })).toThrow(/\$getField requires field to be a string/);
+  });
+
+  test('$setField adds, updates and removes fields, $unsetField is the removal alias', () => {
+    expect(evaluateExpression({ $setField: { field: 'price.usd', input: '$$ROOT', value: '$price' } }, { price: 9.99 })).toEqual({
+      price: 9.99,
+      'price.usd': 9.99,
+    });
+    expect(evaluateExpression({ $setField: { field: 'price.usd', input: { 'price.usd': 45.99 }, value: 49.99 } })).toEqual({
+      'price.usd': 49.99,
+    });
+    expect(evaluateExpression({ $setField: { field: { $literal: '$price' }, input: { price: 9.99 }, value: 49.99 } })).toEqual({
+      price: 9.99,
+      $price: 49.99,
+    });
+    expect(evaluateExpression({ $setField: { field: 'a', input: { b: 1 }, value: null } })).toEqual({ b: 1, a: null });
+    expect(evaluateExpression({ $setField: { field: 'price.usd', input: { item: 'x', 'price.usd': 45.99 }, value: '$$REMOVE' } })).toEqual({
+      item: 'x',
+    });
+    expect(evaluateExpression({ $unsetField: { field: 'price.usd', input: { item: 'x', 'price.usd': 45.99 } } })).toEqual({ item: 'x' });
+    expect(evaluateExpression({ $setField: { field: 'a', input: null, value: 1 } })).toBeNull();
+    expect(evaluateExpression({ $setField: { field: 'a', input: '$missing', value: 1 } })).toBeNull();
+    expect(evaluateExpression({ $unsetField: { field: 'a', input: null } })).toBeNull();
+    expect(() => evaluateExpression({ $setField: { field: 'a', input: [1], value: 1 } })).toThrow(/\$setField requires input to be a document/);
+    expect(() => evaluateExpression({ $setField: { input: {} } })).toThrow(/\$setField requires a field/);
+    expect(() => evaluateExpression({ $setField: { field: 'a', input: {} } })).toThrow(/\$setField requires a value/);
+    expect(() => evaluateExpression({ $unsetField: { field: 'a' } })).toThrow(/\$unsetField requires an input/);
+    expect(() => evaluateExpression({ $unsetField: 5 })).toThrow(/\$unsetField requires an object argument/);
+  });
+
   test('$toInt and $toDouble reject non-decimal number strings', () => {
     expect(() => evaluateExpression({ $toInt: '0x10' })).toThrow(/cannot convert/);
     expect(() => evaluateExpression({ $toDouble: '0x10' })).toThrow(/cannot convert/);
