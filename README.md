@@ -761,7 +761,6 @@ Qar fails fast: shapes that MongoDB rejects throw an error instead of silently r
 | `$range` producing an array over 100 MB (MongoDB's `internalQueryMaxRangeBytes`) | Throws `ExceededMemoryLimit`-style, like MongoDB; a step pointing away from `end` yields `[]` |
 | Document fields named `__proto__` in projections / `$mergeObjects` / `$unset` | Never alter object prototypes: kept as own data properties or ignored (`Object.prototype` stays untouched) |
 | `$filter` `limit` that is not a positive integer (`null` means no limit) | Throws, like MongoDB |
-| `$range` output exceeding 100,000,000 elements | Throws (memory guard) |
 | Invalid query operator operand (e.g. non-array `$in` value) | Evaluates to no match |
 | `null` / missing input in `$to*` conversions | Returns `null`, like `$convert` |
 
