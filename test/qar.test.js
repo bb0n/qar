@@ -134,6 +134,33 @@ describe('Qar convenience methods', () => {
     expect(q.distinct('v')).toEqual([null, 1]);
   });
 
+  test('distinct treats NaN values inside objects and arrays as equal like BSON', () => {
+    const q = new Qar([
+      { value: { score: NaN }, tags: [NaN, 'js'] },
+      { value: { score: NaN }, tags: [NaN, 'js'] },
+    ]);
+    // BSON treats NaN as equal to itself, in nested objects and arrays alike.
+    expect(q.distinct('value')).toEqual([{ score: NaN }]);
+    expect(q.distinct('tags')).toEqual([NaN, 'js']);
+  });
+
+  test('distinct treats sparse array holes like missing values', () => {
+    // A JS hole reads as undefined, and undefined is "missing" for distinct.
+    // (In MongoDB a hole serializes to null; here it is skipped, consistent
+    // with missing fields being kept out.)
+    const q = new Qar([{ value: new Array(1) }, { value: [undefined] }]);
+    expect(q.distinct('value')).toEqual([]);
+  });
+
+  test('query matching cannot distinguish sparse array holes from explicit undefined', () => {
+    // A hole reads as undefined, so [hole] and [undefined] are deep-equal —
+    // matching MongoDB, where both serialize to [null] in BSON. Each query
+    // matches both documents.
+    const q = new Qar([{ value: new Array(1) }, { value: [undefined] }]);
+    expect(q.find({ value: new Array(1) }).toArray()).toEqual([{ value: [undefined] }, { value: [undefined] }]);
+    expect(q.find({ value: [undefined] }).toArray()).toEqual([{ value: [undefined] }, { value: [undefined] }]);
+  });
+
   test('findOne returns object or null', () => {
     const q = new Qar(items);
     expect(q.findOne({ id: 2 })).toEqual(items[1]);
@@ -339,6 +366,14 @@ describe('Qar convenience methods', () => {
     expect(() => duplicate.createIndex({ email: 1 }, { unique: true }))
       .toThrow(/duplicate key violates unique index/);
     expect(duplicate.getIndexes()).toEqual([]);
+  });
+  test('unique index rejects sparse arrays like explicit undefined arrays', () => {
+    // A hole reads as undefined, so both documents index the same key — the
+    // same duplicate-key violation MongoDB raises (both serialize to [null]).
+    const q = new Qar([{ value: new Array(1) }, { value: [undefined] }]);
+    expect(() => q.createIndex({ value: 1 }, { unique: true }))
+      .toThrow(/duplicate key violates unique index/);
+    expect(q.getIndexes()).toEqual([]);
   });
   test('sparse indexes preserve query results when fields are missing', () => {
     const source = [
